@@ -446,6 +446,22 @@ class FPBInject:
 
     # ========== Injection Workflow ==========
 
+    def _effective_patch_mode(self, patch_mode: str, info: dict = None) -> str:
+        """Return the patch mode that can actually run on the connected FPB.
+
+        FPB v2 (ARMv8-M) has no REMAP, so patch/tpatch cannot work there and the
+        firmware refuses them; only DebugMonitor does. ``info`` is the fresh
+        device info when the caller has it, else the cached ``device_info``.
+        """
+        info = info or getattr(self.device, "device_info", None) or {}
+        if info.get("fpb_version", 1) >= 2 and patch_mode != "debugmon":
+            logger.warning(
+                f"FPB v2 detected, forcing DebugMonitor mode "
+                f"(requested: {patch_mode})"
+            )
+            return "debugmon"
+        return patch_mode
+
     def inject_single(
         self,
         target_addr: int,
@@ -491,18 +507,7 @@ class FPBInject:
 
         patch_addr = inject_addr | 1
 
-        # FPB v2 only supports DebugMonitor mode
-        fpb_version = (
-            self.device.device_info.get("fpb_version", 1)
-            if self.device and self.device.device_info
-            else 1
-        )
-        if fpb_version >= 2 and patch_mode != "debugmon":
-            logger.warning(
-                f"FPB v2 detected, forcing DebugMonitor mode "
-                f"(requested: {patch_mode})"
-            )
-            patch_mode = "debugmon"
+        patch_mode = self._effective_patch_mode(patch_mode)
 
         if patch_mode == "trampoline":
             success, msg = self.tpatch(comp, target_addr, patch_addr)
@@ -681,6 +686,11 @@ class FPBInject:
         result["upload_time"] = round(upload_result.get("time", 0), 2)
 
         patch_addr = found_inject_func[1] | 1
+
+        requested_mode = patch_mode
+        patch_mode = self._effective_patch_mode(patch_mode, info)
+        if patch_mode != requested_mode:
+            result["patch_mode_requested"] = requested_mode
 
         patch_start = time.time()
         if patch_mode == "trampoline":
@@ -879,7 +889,7 @@ class FPBInject:
         result["overhead_time"] = round(total_overhead_time, 2)
         result["code_size"] = total_code_size
         result["total_time"] = round(time.time() - total_start, 2)
-        result["patch_mode"] = patch_mode
+        result["patch_mode"] = self._effective_patch_mode(patch_mode)
 
         successful = sum(1 for inj in result["injections"] if inj.get("success", False))
         result["successful_count"] = successful

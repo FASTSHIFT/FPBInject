@@ -2657,6 +2657,126 @@ class TestFPBv2ModeEnforcement(unittest.TestCase):
         self.assertTrue(success)
         mock_tpatch.assert_called_once()
 
+    def test_effective_patch_mode(self):
+        """Only FPB v2+ is switched, and only away from non-debugmon modes"""
+        eff = self.fpb._effective_patch_mode
+        for mode in ("trampoline", "direct"):
+            self.device.device_info = {"fpb_version": 2}
+            self.assertEqual(eff(mode), "debugmon")
+            self.device.device_info = {"fpb_version": 1}
+            self.assertEqual(eff(mode), mode)
+        self.device.device_info = {"fpb_version": 2}
+        self.assertEqual(eff("debugmon"), "debugmon")
+        self.device.device_info = None
+        self.assertEqual(eff("trampoline"), "trampoline")
+
+    def test_effective_patch_mode_prefers_fresh_info(self):
+        """A fresh info dict wins over a stale cached device_info"""
+        self.device.device_info = {"fpb_version": 1}
+        self.assertEqual(
+            self.fpb._effective_patch_mode("trampoline", {"fpb_version": 2}),
+            "debugmon",
+        )
+
+    def _run_inject(self, info, patch_mode):
+        """Run the real inject() with the device side mocked out."""
+        with tempfile.NamedTemporaryFile(suffix=".elf") as elf:
+            self.device.elf_path = elf.name
+            with (
+                patch.object(self.fpb, "_resolve_symbol_addr", return_value=0x08000100),
+                patch.object(self.fpb, "info", return_value=(info, "")),
+                patch.object(self.fpb, "alloc", return_value=(0x20000000, "")),
+                patch.object(self.fpb, "find_slot_for_target", return_value=(0, False)),
+                patch.object(
+                    self.fpb,
+                    "compile_inject",
+                    side_effect=[
+                        (b"\x00" * 8, {}, ""),
+                        (b"\x00" * 8, {"target_func": 0x20000000}, ""),
+                    ],
+                ),
+                patch.object(self.fpb, "upload", return_value=(True, {"time": 0.1})),
+                patch.object(self.fpb, "patch", return_value=(True, "")) as m_patch,
+                patch.object(self.fpb, "tpatch", return_value=(True, "")) as m_tpatch,
+                patch.object(self.fpb, "dpatch", return_value=(True, "")) as m_dpatch,
+            ):
+                success, result = self.fpb.inject(
+                    "source", "target_func", patch_mode=patch_mode
+                )
+        return success, result, m_patch, m_tpatch, m_dpatch
+
+    def test_inject_v2_forces_debugmon_from_trampoline(self):
+        """inject() on FPB v2 must use dpatch and report the switch"""
+        success, result, m_patch, m_tpatch, m_dpatch = self._run_inject(
+            {"fpb_version": 2}, "trampoline"
+        )
+        self.assertTrue(success)
+        m_dpatch.assert_called_once()
+        m_tpatch.assert_not_called()
+        m_patch.assert_not_called()
+        self.assertEqual(result["patch_mode"], "debugmon")
+        self.assertEqual(result["patch_mode_requested"], "trampoline")
+
+    def test_inject_v2_forces_debugmon_from_direct(self):
+        success, result, m_patch, m_tpatch, m_dpatch = self._run_inject(
+            {"fpb_version": 2}, "direct"
+        )
+        self.assertTrue(success)
+        m_dpatch.assert_called_once()
+        m_tpatch.assert_not_called()
+        m_patch.assert_not_called()
+        self.assertEqual(result["patch_mode_requested"], "direct")
+
+    def test_inject_v2_debugmon_not_reported_as_switched(self):
+        success, result, _, _, m_dpatch = self._run_inject(
+            {"fpb_version": 2}, "debugmon"
+        )
+        self.assertTrue(success)
+        m_dpatch.assert_called_once()
+        self.assertEqual(result["patch_mode"], "debugmon")
+        self.assertNotIn("patch_mode_requested", result)
+
+    def test_inject_v1_keeps_requested_mode(self):
+        success, result, m_patch, m_tpatch, m_dpatch = self._run_inject(
+            {"fpb_version": 1}, "trampoline"
+        )
+        self.assertTrue(success)
+        m_tpatch.assert_called_once()
+        m_dpatch.assert_not_called()
+        m_patch.assert_not_called()
+        self.assertEqual(result["patch_mode"], "trampoline")
+        self.assertNotIn("patch_mode_requested", result)
+
+    def test_inject_uses_fresh_info_over_stale_device_info(self):
+        """device_info is only refreshed when slots change; inject() must not rely on it"""
+        self.device.device_info = {"fpb_version": 1}
+        success, result, _, m_tpatch, m_dpatch = self._run_inject(
+            {"fpb_version": 2}, "trampoline"
+        )
+        self.assertTrue(success)
+        m_dpatch.assert_called_once()
+        m_tpatch.assert_not_called()
+
+    def test_inject_multi_reports_effective_mode(self):
+        """inject_multi's summary shows the mode actually used on FPB v2"""
+        self.device.device_info = {"fpb_version": 2}
+        with tempfile.NamedTemporaryFile(suffix=".elf") as elf:
+            self.device.elf_path = elf.name
+            with (
+                patch.object(self.fpb, "_resolve_symbol_addr", return_value=0x08000100),
+                patch.object(
+                    self.fpb,
+                    "compile_inject",
+                    return_value=(b"\x00" * 8, {"digitalWrite": 0x20001000}, ""),
+                ),
+                patch.object(self.fpb, "inject", return_value=(True, {"slot": 0})),
+            ):
+                success, result = self.fpb.inject_multi(
+                    "source", patch_mode="trampoline"
+                )
+        self.assertTrue(success)
+        self.assertEqual(result["patch_mode"], "debugmon")
+
 
 class TestResolveSymbolAddr(unittest.TestCase):
     """Tests for _resolve_symbol_addr with nm-first strategy."""

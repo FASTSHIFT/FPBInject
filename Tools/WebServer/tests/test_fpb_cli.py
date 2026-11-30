@@ -1719,6 +1719,45 @@ class TestFPBCLIInject(unittest.TestCase):
             output = json.loads(f.getvalue())
             self.assertTrue(output["success"])
 
+    def test_inject_v2_switches_to_debugmon(self):
+        """CLI inject --mode trampoline on FPB v2 is intercepted and uses dpatch"""
+        source = Path(self.temp_dir) / "test.c"
+        source.write_text("/* FPB_INJECT */\nvoid target(void) {}")
+        elf = Path(self.temp_dir) / "fw.elf"
+        elf.write_bytes(b"")
+
+        self.cli._device_state.connected = True
+        fpb = self.cli._fpb
+        with (
+            patch.object(fpb, "_resolve_symbol_addr", return_value=0x08000100),
+            patch.object(fpb, "info", return_value=({"fpb_version": 2}, "")),
+            patch.object(fpb, "alloc", return_value=(0x20000000, "")),
+            patch.object(fpb, "find_slot_for_target", return_value=(0, False)),
+            patch.object(
+                fpb,
+                "compile_inject",
+                side_effect=[
+                    (b"\x00" * 8, {}, ""),
+                    (b"\x00" * 8, {"target": 0x20000000}, ""),
+                ],
+            ),
+            patch.object(fpb, "upload", return_value=(True, {"time": 0.1})),
+            patch.object(fpb, "tpatch", return_value=(True, "")) as m_tpatch,
+            patch.object(fpb, "dpatch", return_value=(True, "")) as m_dpatch,
+        ):
+            f = io.StringIO()
+            with redirect_stdout(f):
+                self.cli.inject(
+                    "target", str(source), elf_path=str(elf), patch_mode="trampoline"
+                )
+
+        output = json.loads(f.getvalue())
+        self.assertTrue(output["success"])
+        m_dpatch.assert_called_once()
+        m_tpatch.assert_not_called()
+        self.assertEqual(output["result"]["patch_mode"], "debugmon")
+        self.assertEqual(output["result"]["patch_mode_requested"], "trampoline")
+
     def test_inject_with_all_options(self):
         """Test inject with all options"""
         source = Path(self.temp_dir) / "test.c"

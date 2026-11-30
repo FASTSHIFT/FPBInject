@@ -243,7 +243,8 @@ Notes:
         "--mode",
         choices=["trampoline", "debugmon", "direct"],
         default="trampoline",
-        help="Patch mode (default: trampoline)",
+        help="Patch mode (default: trampoline). FPB v2 only supports "
+        "debugmon and is switched to it automatically",
     )
     inject_parser.add_argument(
         "--comp", type=int, default=-1, help="FPB comparator slot (-1 for auto)"
