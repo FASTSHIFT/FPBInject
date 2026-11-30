@@ -161,9 +161,24 @@ generate_coverage() {
     fi
     print_info "Using ${GCOV_TOOL}"
 
+    # lcov 2.x validates the data strictly and aborts on 'inconsistent' (seen
+    # with gcc 15 gcov output) and on filter patterns that match nothing
+    # ('unused'). Downgrade those to warnings. lcov 1.x does not know these
+    # error classes and would reject the option, so only pass it to 2.x+.
+    LCOV_MAJOR=$(lcov --version 2>&1 | grep -oE '[0-9]+\.[0-9]+' | head -1 | cut -d. -f1)
+    LCOV_IGNORE=()
+    if [ "${LCOV_MAJOR:-0}" -ge 2 ]; then
+        LCOV_IGNORE=(--ignore-errors inconsistent,unused)
+    fi
+
     # Capture coverage data
     print_info "Capturing coverage data..."
-    lcov --capture --directory . --output-file coverage/coverage.info --gcov-tool ${GCOV_TOOL} 2>/dev/null || true
+    lcov --capture --directory . --output-file coverage/coverage.info --gcov-tool ${GCOV_TOOL} \
+        "${LCOV_IGNORE[@]}" 2>/dev/null || true
+    if [ ! -s coverage/coverage.info ]; then
+        print_error "lcov produced no coverage data (re-run lcov --capture without 2>/dev/null to see why)"
+        return 1
+    fi
 
     # Remove test files and argparse library from coverage
     print_info "Filtering coverage data..."
@@ -172,19 +187,27 @@ generate_coverage() {
         '*/test_*' \
         '*/mock_*' \
         '*/argparse/*' \
-        --output-file coverage/coverage.info --gcov-tool ${GCOV_TOOL} 2>/dev/null || true
+        --output-file coverage/coverage.info --gcov-tool ${GCOV_TOOL} \
+        "${LCOV_IGNORE[@]}" 2>/dev/null || true
 
     # Check for genhtml
     if command -v genhtml &>/dev/null; then
         print_info "Generating HTML report..."
-        genhtml coverage/coverage.info --output-directory coverage/html 2>/dev/null || true
-
-        print_success "Coverage report generated: ${BUILD_DIR}/coverage/html/index.html"
+        if genhtml coverage/coverage.info --output-directory coverage/html \
+            "${LCOV_IGNORE[@]}" 2>/dev/null; then
+            print_success "Coverage report generated: ${BUILD_DIR}/coverage/html/index.html"
+        else
+            print_info "HTML report was not generated (genhtml failed); continuing with the summary"
+        fi
     fi
 
     # Extract coverage percentages
     print_info "Coverage summary:"
-    COVERAGE_OUTPUT=$(lcov --summary coverage/coverage.info 2>&1)
+    COVERAGE_OUTPUT=$(lcov --summary coverage/coverage.info "${LCOV_IGNORE[@]}" 2>&1) || {
+        echo "$COVERAGE_OUTPUT"
+        print_error "lcov --summary failed"
+        return 1
+    }
     echo "$COVERAGE_OUTPUT"
 
     # Parse line and function coverage
