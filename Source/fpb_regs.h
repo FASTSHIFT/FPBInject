@@ -63,6 +63,7 @@ extern uint32_t mock_dfsr;
 #define FPB_CTRL_KEY (1UL << 1)
 #define FPB_CTRL_NUM_CODE_MASK (0xFUL << 4)
 #define FPB_CTRL_NUM_CODE_SHIFT 4
+#define FPB_CTRL_REV_MASK (0xFUL << 28) /* 0 = FPB v1, >=1 = v2+ */
 
 /* ============================================================================
  * FPB Comparator Register Bits

@@ -23,8 +23,8 @@ extern uint32_t mock_fpb_ctrl_ro; /* R/O bits (num_code, num_lit) */
 extern uint32_t mock_fpb_remap;
 extern uint32_t mock_fpb_comp[10]; /* 8 code + 2 literal comparators */
 
-/* FPB_CTRL mask for read-only bits (num_code at bits 7:4, num_lit at bits 11:8) */
-#define FPB_CTRL_RO_MASK 0x00000FF0
+/* FPB_CTRL mask for read-only bits (REV at bits 31:28, num_code at bits 7:4, num_lit at bits 11:8) */
+#define FPB_CTRL_RO_MASK 0xF0000FF0
 
 /* Override FPB register access macros with read/write separation */
 #undef FPB_CTRL
@@ -69,6 +69,9 @@ static inline void isb(void) {
 /* Mock control functions */
 void fpb_mock_reset(void);
 void fpb_mock_configure(uint8_t num_code, uint8_t num_lit);
+
+/* Set FP_CTRL.REV (0 = FPB v1, 1 = FPB v2). fpb_mock_configure()/fpb_mock_reset() reset it to 0. */
+void fpb_mock_set_rev(uint8_t rev);
 
 /* Mock debug register control */
 void fpb_mock_set_dfsr(uint32_t value);

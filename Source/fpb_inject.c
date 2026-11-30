@@ -149,6 +149,11 @@ fpb_result_t fpb_set_patch(uint8_t comp_id, uint32_t original_addr, uint32_t pat
         return FPB_ERR_INVALID_COMP;
     }
 
+    /* REMAP only exists on FPB v1; v2+ (ARMv8-M) must use BKPT + DebugMonitor */
+    if (FPB_CTRL & FPB_CTRL_REV_MASK) {
+        return FPB_ERR_NOT_SUPPORTED;
+    }
+
     if (original_addr >= 0x20000000UL) {
         return FPB_ERR_INVALID_ADDR;
     }

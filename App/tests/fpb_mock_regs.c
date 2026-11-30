@@ -72,6 +72,11 @@ void fpb_mock_configure(uint8_t num_code, uint8_t num_lit) {
     mock_fpb_remap = (1UL << 29);
 }
 
+void fpb_mock_set_rev(uint8_t rev) {
+    mock_fpb_ctrl_ro = (mock_fpb_ctrl_ro & ~(0xFUL << 28)) | ((uint32_t)(rev & 0xF) << 28);
+    mock_fpb_ctrl_combined = mock_fpb_ctrl_ro;
+}
+
 void fpb_mock_set_dfsr(uint32_t value) {
     mock_dfsr = value;
 }

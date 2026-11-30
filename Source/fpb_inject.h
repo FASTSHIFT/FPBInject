@@ -142,6 +142,7 @@ void fpb_deinit(void);
  * @retval FPB_OK: Success
  * @retval FPB_ERR_NOT_INIT: FPB not initialized
  * @retval FPB_ERR_INVALID_COMP: Invalid comparator ID
+ * @retval FPB_ERR_NOT_SUPPORTED: FPB is v2+ (no REMAP), use DebugMonitor instead
  * @retval FPB_ERR_INVALID_ADDR: Address not in Code region
  */
 fpb_result_t fpb_set_patch(uint8_t comp_id, uint32_t original_addr, uint32_t patch_addr);

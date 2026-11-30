@@ -369,6 +369,21 @@ void test_fpb_get_info_revision(void) {
     TEST_ASSERT_EQUAL(0, info.rev);
 }
 
+void test_fpb_set_patch_rejected_on_fpb_v2(void) {
+    setup_fpb();
+    fpb_mock_set_rev(1);
+    fpb_init();
+
+    fpb_result_t ret = fpb_set_patch(0, 0x08001000, 0x20000100);
+    uint32_t comp0 = mock_fpb_comp[0];
+    fpb_deinit();
+    fpb_mock_reset();
+
+    /* REMAP is v1 only: refused, and nothing written to the comparator */
+    TEST_ASSERT_EQUAL(FPB_ERR_NOT_SUPPORTED, ret);
+    TEST_ASSERT_EQUAL_HEX(0, comp0);
+}
+
 void test_fpb_get_info_remap_supported(void) {
     setup_fpb();
     fpb_init();
@@ -602,6 +617,7 @@ void run_fpb_tests(void) {
     RUN_TEST(test_fpb_set_patch_not_initialized);
     RUN_TEST(test_fpb_set_patch_ram_address);
     RUN_TEST(test_fpb_set_patch_multiple);
+    RUN_TEST(test_fpb_set_patch_rejected_on_fpb_v2);
     TEST_SUITE_END();
 
     TEST_SUITE_BEGIN("fpb_inject - Clear Patch");

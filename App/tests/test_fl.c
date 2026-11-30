@@ -889,6 +889,40 @@ void test_loader_cmd_dpatch_valid(void) {
     TEST_ASSERT(output != NULL);
 }
 
+/* On FPB v2 only dpatch works: patch/tpatch (REMAP) fail, dpatch succeeds. */
+void test_loader_cmd_patch_tpatch_fail_dpatch_ok_on_fpb_v2(void) {
+    setup_loader();
+    fl_init(&test_ctx);
+    fpb_mock_set_rev(1);
+
+    const char* alloc_argv[] = {"fl", "--cmd", "alloc", "--size", "64"};
+    fl_exec_cmd(&test_ctx, 5, alloc_argv);
+
+    const char* patch_argv[]
+        = {"fl", "--cmd", "patch", "--comp", "0", "--orig", "0x08001000", "--target", "0x20000100"};
+    fl_error_t patch_ret = fl_exec_cmd(&test_ctx, 9, patch_argv);
+    bool patch_active = test_ctx.slots[0].active;
+
+    const char* tpatch_argv[]
+        = {"fl", "--cmd", "tpatch", "--comp", "0", "--orig", "0x08001000", "--target", "0x20000100"};
+    fl_error_t tpatch_ret = fl_exec_cmd(&test_ctx, 9, tpatch_argv);
+    bool tpatch_active = test_ctx.slots[0].active;
+
+    const char* dpatch_argv[]
+        = {"fl", "--cmd", "dpatch", "--comp", "0", "--orig", "0x08001000", "--target", "0x20000100"};
+    fl_error_t dpatch_ret = fl_exec_cmd(&test_ctx, 9, dpatch_argv);
+    bool dpatch_active = test_ctx.slots[0].active;
+
+    mock_fpb_reset();
+
+    TEST_ASSERT_EQUAL(FL_ERR_HW, patch_ret);
+    TEST_ASSERT_FALSE(patch_active);
+    TEST_ASSERT_EQUAL(FL_ERR_HW, tpatch_ret);
+    TEST_ASSERT_FALSE(tpatch_active);
+    TEST_ASSERT_EQUAL(FL_OK, dpatch_ret);
+    TEST_ASSERT_TRUE(dpatch_active);
+}
+
 void test_loader_cmd_run(void) {
     setup_loader();
     fl_init(&test_ctx);
@@ -2978,6 +3012,7 @@ void run_loader_tests(void) {
     RUN_TEST(test_loader_cmd_upload_invalid_data);
     RUN_TEST(test_loader_cmd_tpatch_valid);
     RUN_TEST(test_loader_cmd_dpatch_valid);
+    RUN_TEST(test_loader_cmd_patch_tpatch_fail_dpatch_ok_on_fpb_v2);
     RUN_TEST(test_loader_cmd_run);
     RUN_TEST(test_loader_cmd_run_no_alloc);
     RUN_TEST(test_loader_cmd_read);
