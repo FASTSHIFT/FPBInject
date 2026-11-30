@@ -18,7 +18,8 @@ elif command -v clang-format &>/dev/null; then
     CLANG_FORMAT=clang-format
 else
     echo "Error: clang-format is not installed"
-    echo "Install it with: sudo apt install clang-format-14"
+    echo "Install it with: pip install clang-format==14.0.6"
+    echo "(or on Ubuntu <= 24.04: sudo apt install clang-format-14)"
     exit 1
 fi
 
