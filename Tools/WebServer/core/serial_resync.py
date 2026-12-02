@@ -47,6 +47,14 @@ def resync_barrier(proto, total_timeout, log_tx, log_rx) -> bool:
                 if pos >= 0 and MARK_END in buf[pos:]:
                     found = True
                     break
+                # Our line was echoed and a complete reply followed, but not
+                # the ECHO one: the shell glued the line onto a half-typed one
+                # (a command cut short on the way in) and answered with an
+                # error. The line is consumed now, so go to the next round at
+                # once instead of sitting out ROUND_TIMEOUT.
+                echoed = buf.find(line)
+                if echoed >= 0 and MARK_END in buf[echoed + len(line) :]:
+                    break
             else:
                 time.sleep(0.0005)
         if found:
