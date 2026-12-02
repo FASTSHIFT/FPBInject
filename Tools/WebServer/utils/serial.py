@@ -19,6 +19,7 @@ import serial
 import serial.tools.list_ports
 
 from fpbinject.services.device_worker import start_worker, stop_worker
+from fpbinject.utils.port_lock import describe_port_users, find_serial_port_users
 
 logger = logging.getLogger(__name__)
 
@@ -227,6 +228,16 @@ def serial_open(
                The error_string is prefixed with a bracketed error code, e.g.
                ``[permission_denied] Serial error: ...``
     """
+    # Opening a tty a second time succeeds silently on Linux and the two
+    # readers then split the byte stream (CRC failures, lost replies). Refuse
+    # up front and say who holds it.
+    users = find_serial_port_users(port)
+    if users:
+        return None, (
+            f"[device_busy] Serial port {port} is already in use by "
+            f"{describe_port_users(users)}"
+        )
+
     PARITY_MAP = {
         "none": serial.PARITY_NONE,
         "even": serial.PARITY_EVEN,

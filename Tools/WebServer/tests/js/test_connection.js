@@ -295,6 +295,45 @@ module.exports = function (w) {
       w.FPBState.toolTerminal = null;
     });
 
+    it('names the program holding a busy port in the alert', async () => {
+      w.FPBState.isConnected = false;
+      w.FPBState.toolTerminal = new MockTerminal();
+      setFetchResponse('/api/connect', {
+        success: false,
+        error:
+          'Serial port /dev/ttyUSB0 is already in use by minicom (PID 4242)',
+        error_code: 'device_busy',
+      });
+      browserGlobals.document.getElementById('portSelect').value =
+        '/dev/ttyUSB0';
+      browserGlobals.document.getElementById('baudrate').value = '115200';
+
+      let alertMessage = '';
+      const origAlert = global.alert;
+      global.alert = (msg) => {
+        alertMessage = msg;
+      };
+
+      await w.toggleConnect();
+
+      assertTrue(alertMessage.includes('minicom (PID 4242)'));
+      // the generic advice is still there after the specifics
+      assertTrue(alertMessage.includes('retry'));
+
+      global.alert = origAlert;
+      w.FPBState.toolTerminal = null;
+    });
+
+    it('buildDiagnosticMessage only adds detail for device_busy', () => {
+      const busy = w.buildDiagnosticMessage('device_busy', 'held by X (PID 1)');
+      assertTrue(busy.includes('held by X (PID 1)'));
+      const denied = w.buildDiagnosticMessage('permission_denied', 'raw text');
+      assertTrue(!denied.includes('raw text'));
+      // no detail available: same message as before
+      const bare = w.buildDiagnosticMessage('device_busy', '');
+      assertTrue(!bare.includes('undefined'));
+    });
+
     it('handles connection failure', async () => {
       w.FPBState.isConnected = false;
       const mockTerm = new MockTerminal();

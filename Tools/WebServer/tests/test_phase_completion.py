@@ -416,16 +416,18 @@ class TestWebServerPortLock(unittest.TestCase):
     """Test PortLock integration in WebServer connect/disconnect."""
 
     def test_connection_route_imports_port_lock(self):
-        """Verify connection.py imports PortLock."""
+        """Verify connection.py takes the port lock via acquire_port_lock."""
         from fpbinject.app.routes import connection
+        from fpbinject.utils.port_lock import acquire_port_lock
 
-        self.assertTrue(hasattr(connection, "PortLock"))
+        self.assertIs(connection.acquire_port_lock, acquire_port_lock)
 
     def test_main_imports_port_lock(self):
-        """Verify main.py imports PortLock."""
+        """Verify main.py takes the port lock via acquire_port_lock."""
         import fpbinject.main as main
+        from fpbinject.utils.port_lock import acquire_port_lock
 
-        self.assertTrue("PortLock" in dir(main) or hasattr(main, "PortLock"))
+        self.assertIs(main.acquire_port_lock, acquire_port_lock)
 
     def test_port_lock_context_manager(self):
         """PortLock works as context manager."""

@@ -76,7 +76,7 @@ from fpbinject.utils.net import (  # noqa: E402
     is_port_available as check_port_available,
 )
 from fpbinject.utils.net import get_port_owner  # noqa: E402
-from fpbinject.utils.port_lock import PortLock  # noqa: E402
+from fpbinject.utils.port_lock import acquire_port_lock  # noqa: E402
 
 # Get the directory where this script is located
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
@@ -426,14 +426,22 @@ def restore_state():
 
     logger.info(f"Auto-connecting to {device.port}...")
 
+    # Another FPBInject process holding the port is refused before we open it
+    lock, lock_error = acquire_port_lock(device.port)
+    if lock_error:
+        logger.error(f"Auto-connect failed: {lock_error}")
+        return
+
     # Start worker first
     start_worker(device)
 
     ser, error = serial_open(device.port, device.baudrate, device.timeout)
     if error:
-        logger.warning(f"Auto-connect failed: {error}")
+        lock.release()
+        logger.error(f"Auto-connect failed: {error}")
         return
 
+    state.port_lock = lock
     device.ser = ser
 
     # Start virtual serial passthrough if enabled
@@ -449,13 +457,6 @@ def restore_state():
             logger.info(f"Virtual serial ready: {device.vserial.status().get('slave')}")
         else:
             logger.warning(f"Virtual serial start failed: {vs_err}")
-
-    # Acquire port lock for auto-connected port
-    lock = PortLock(device.port)
-    if lock.acquire():
-        state.port_lock = lock
-    else:
-        logger.warning(f"Could not acquire port lock for {device.port}")
 
     logger.info(f"Auto-connected to {device.port}")
 

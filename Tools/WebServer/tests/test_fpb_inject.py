@@ -74,6 +74,15 @@ class TestScanSerialPorts(unittest.TestCase):
 class TestSerialOpen(unittest.TestCase):
     """Serial port open tests"""
 
+    def setUp(self):
+        # A real /dev/ttyUSB0 on the dev machine may be held by a running
+        # server; the busy check would then refuse this mocked open.
+        patcher = patch(
+            "fpbinject.utils.serial.find_serial_port_users", return_value=[]
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     def test_open_invalid_port(self):
         """Test opening invalid port"""
         ser, error = serial_open("/dev/nonexistent_port_12345", 115200, 1)

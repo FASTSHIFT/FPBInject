@@ -38,6 +38,9 @@ class TestRoutesBase(unittest.TestCase):
         # Create test state
         self.original_device = state.device
         state.device = DeviceState()
+        # /api/connect keeps its port lock on the global state; start clean
+        self.original_port_lock = getattr(state, "port_lock", None)
+        state.port_lock = None
         state.symbols = {}
         state.symbols_loaded = False
 
@@ -57,6 +60,7 @@ class TestRoutesBase(unittest.TestCase):
         """Clean up test environment"""
         self.worker_patcher.stop()
         state.device = self.original_device
+        state.port_lock = self.original_port_lock
         state.symbols = {}
         state.symbols_loaded = False
         routes._fpb_inject = None
@@ -120,9 +124,13 @@ class TestConnectAPI(TestRoutesBase):
         self.assertFalse(data["success"])
         self.assertIn("Port not specified", data["error"])
 
+    @patch(
+        "fpbinject.app.routes.connection.acquire_port_lock",
+        return_value=(MagicMock(), None),
+    )
     @patch("fpbinject.app.routes.connection.start_worker")
     @patch("fpbinject.app.routes.connection.run_in_device_worker")
-    def test_connect_timeout(self, mock_run, mock_start):
+    def test_connect_timeout(self, mock_run, mock_start, mock_lock):
         """Test connection timeout"""
         mock_run.return_value = False
 
@@ -135,6 +143,152 @@ class TestConnectAPI(TestRoutesBase):
 
         self.assertFalse(data["success"])
         self.assertIn("timeout", data["error"].lower())
+
+
+BUSY_BY_FPB = (
+    "[device_busy] Serial port /dev/ttyUSB0 is already in use by another "
+    "FPBInject process (PID 4242)"
+)
+BUSY_BY_TOOL = (
+    "[device_busy] Serial port /dev/ttyUSB0 is already in use by minicom (PID 77)"
+)
+
+
+class TestConnectPortLock(TestRoutesBase):
+    """/api/connect locks the port first and refuses ports that are in use."""
+
+    def setUp(self):
+        super().setUp()
+        for target, kwargs in (
+            ("fpbinject.app.routes.connection.start_worker", {}),
+            (
+                "fpbinject.app.routes.connection.run_in_device_worker",
+                {"side_effect": mock_run_in_device_worker},
+            ),
+        ):
+            p = patch(target, **kwargs)
+            setattr(self, "m_" + target.rsplit(".", 1)[1], p.start())
+            self.addCleanup(p.stop)
+        p = patch("fpbinject.fpb_inject.serial_open")
+        self.m_open = p.start()
+        self.addCleanup(p.stop)
+        p = patch("fpbinject.app.routes.connection.acquire_port_lock")
+        self.m_lock = p.start()
+        self.addCleanup(p.stop)
+
+    def _connect(self, port="/dev/ttyUSB0"):
+        resp = self.client.post("/api/connect", json={"port": port, "baudrate": 115200})
+        return json.loads(resp.data)
+
+    @staticmethod
+    def _lock(same_port=True):
+        lock = MagicMock()
+        lock.same_port.return_value = same_port
+        return lock
+
+    def test_refused_when_locked_by_another_fpbinject_process(self):
+        self.m_lock.return_value = (None, BUSY_BY_FPB)
+
+        data = self._connect()
+
+        self.assertFalse(data["success"])
+        self.assertEqual(data["error_code"], "device_busy")
+        self.assertIn("PID 4242", data["error"])
+        # nothing was touched: no worker, no serial open
+        self.m_start_worker.assert_not_called()
+        self.m_run_in_device_worker.assert_not_called()
+        self.m_open.assert_not_called()
+        self.assertIsNone(state.device.ser)
+        self.assertIsNone(state.port_lock)
+
+    def test_refused_when_another_program_has_the_port_open(self):
+        lock = self._lock()
+        self.m_lock.return_value = (lock, None)
+        self.m_open.return_value = (None, BUSY_BY_TOOL)
+
+        data = self._connect()
+
+        self.assertFalse(data["success"])
+        self.assertEqual(data["error_code"], "device_busy")
+        self.assertIn("minicom (PID 77)", data["error"])
+        self.assertIsNone(state.device.ser)
+        # the lock taken for this attempt is given back
+        lock.release.assert_called_once()
+        self.assertIsNone(state.port_lock)
+
+    def test_success_keeps_the_lock(self):
+        lock = self._lock()
+        self.m_lock.return_value = (lock, None)
+        self.m_open.return_value = (Mock(), None)
+
+        data = self._connect()
+
+        self.assertTrue(data["success"])
+        self.assertIs(state.port_lock, lock)
+        lock.release.assert_not_called()
+
+    def test_connect_timeout_releases_the_lock(self):
+        lock = self._lock()
+        self.m_lock.return_value = (lock, None)
+        self.m_run_in_device_worker.side_effect = None
+        self.m_run_in_device_worker.return_value = False
+
+        data = self._connect()
+
+        self.assertEqual(data["error_code"], "timeout")
+        lock.release.assert_called_once()
+        self.assertIsNone(state.port_lock)
+
+    def test_reconnecting_the_same_port_reuses_the_lock(self):
+        lock = self._lock(same_port=True)
+        self.m_lock.return_value = (lock, None)
+        self.m_open.return_value = (Mock(), None)
+        self.assertTrue(self._connect()["success"])
+
+        # a second lock would conflict with our own first one
+        self.m_lock.side_effect = AssertionError("lock must be reused")
+        self.assertTrue(self._connect()["success"])
+
+        self.assertIs(state.port_lock, lock)
+        lock.release.assert_not_called()
+
+    def test_failed_reconnect_keeps_the_existing_lock(self):
+        lock = self._lock(same_port=True)
+        self.m_lock.return_value = (lock, None)
+        self.m_open.return_value = (Mock(), None)
+        self.assertTrue(self._connect()["success"])
+
+        self.m_open.return_value = (None, BUSY_BY_TOOL)
+        self.assertFalse(self._connect()["success"])
+
+        lock.release.assert_not_called()
+        self.assertIs(state.port_lock, lock)
+
+    def test_switching_port_releases_the_previous_lock(self):
+        first = self._lock(same_port=False)
+        second = self._lock()
+        self.m_lock.side_effect = [(first, None), (second, None)]
+        self.m_open.return_value = (Mock(), None)
+
+        self.assertTrue(self._connect("/dev/ttyUSB0")["success"])
+        self.assertTrue(self._connect("/dev/ttyUSB1")["success"])
+
+        first.release.assert_called_once()
+        second.release.assert_not_called()
+        self.assertIs(state.port_lock, second)
+
+    def test_refused_switch_keeps_the_current_connection_lock(self):
+        first = self._lock(same_port=False)
+        self.m_lock.return_value = (first, None)
+        self.m_open.return_value = (Mock(), None)
+        self.assertTrue(self._connect("/dev/ttyUSB0")["success"])
+
+        self.m_lock.return_value = (None, BUSY_BY_FPB)
+        data = self._connect("/dev/ttyUSB1")
+
+        self.assertFalse(data["success"])
+        first.release.assert_not_called()
+        self.assertIs(state.port_lock, first)
 
 
 class TestDisconnectAPI(TestRoutesBase):
@@ -1155,10 +1309,14 @@ class TestRoutesExtended(TestRoutesBase):
         self.assertTrue(data["success"])
         self.assertFalse(data["connected"])
 
+    @patch(
+        "fpbinject.app.routes.connection.acquire_port_lock",
+        return_value=(MagicMock(), None),
+    )
     @patch("fpbinject.app.routes.connection.start_worker")
     @patch("fpbinject.app.routes.connection.run_in_device_worker")
     @patch("fpbinject.fpb_inject.serial_open")
-    def test_connect_success(self, mock_serial_open, mock_run, mock_start):
+    def test_connect_success(self, mock_serial_open, mock_run, mock_start, mock_lock):
         """Test connect success"""
         mock_serial = Mock()
         mock_serial_open.return_value = (mock_serial, None)

@@ -202,6 +202,15 @@ class TestClassifySerialError(unittest.TestCase):
 class TestSerialOpen(unittest.TestCase):
     """serial_open test"""
 
+    def setUp(self):
+        # These tests use real-looking device names; make sure a process that
+        # happens to hold such a device on the dev machine cannot affect them.
+        patcher = patch(
+            "fpbinject.utils.serial.find_serial_port_users", return_value=[]
+        )
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
     @patch("fpbinject.utils.serial.serial.Serial")
     def test_open_success(self, mock_serial_cls):
         """Test successfully opening port"""
@@ -418,6 +427,69 @@ class TestSerialOpen(unittest.TestCase):
         self.assertIsNone(error)
         self.assertTrue(mock_ser.dtr)
         self.assertTrue(mock_ser.rts)
+
+
+class TestSerialOpenBusyCheck(unittest.TestCase):
+    """serial_open refuses a port another process already has open."""
+
+    HOLDER = {"pid": 4321, "name": "minicom", "cmdline": "minicom -D /dev/ttyUSB0"}
+
+    @patch("fpbinject.utils.serial.serial.Serial")
+    def test_refuses_when_another_process_holds_the_port(self, mock_serial_cls):
+        with patch(
+            "fpbinject.utils.serial.find_serial_port_users", return_value=[self.HOLDER]
+        ):
+            ser, error = serial_utils.serial_open("/dev/ttyUSB0")
+
+        self.assertIsNone(ser)
+        self.assertTrue(error.startswith("[device_busy] "))
+        self.assertIn("/dev/ttyUSB0", error)
+        self.assertIn("minicom (PID 4321)", error)
+        # must not even try to open it: that would succeed and corrupt the stream
+        mock_serial_cls.assert_not_called()
+
+    @patch("fpbinject.utils.serial.serial.Serial")
+    def test_opens_when_nobody_holds_the_port(self, mock_serial_cls):
+        mock_ser = Mock()
+        mock_ser.isOpen.return_value = True
+        mock_serial_cls.return_value = mock_ser
+
+        with patch("fpbinject.utils.serial.find_serial_port_users", return_value=[]):
+            ser, error = serial_utils.serial_open("/dev/ttyUSB0")
+
+        self.assertIsNone(error)
+        self.assertIsInstance(ser, serial_utils.ThreadCheckedSerial)
+        mock_ser.open.assert_called_once()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs /proc")
+    @patch("fpbinject.utils.serial.serial.Serial")
+    def test_real_scan_detects_a_holder_process(self, mock_serial_cls):
+        """No mocking of the scan: a child process holds a pty open."""
+        import subprocess
+
+        master, slave = os.openpty()
+        name = os.ttyname(slave)
+        code = (
+            "import sys, time; f = open(sys.argv[1], 'rb'); "
+            "print('ready', flush=True); time.sleep(60)"
+        )
+        child = subprocess.Popen(
+            [sys.executable, "-c", code, name], stdout=subprocess.PIPE
+        )
+        try:
+            self.assertEqual(child.stdout.readline().strip(), b"ready")
+            ser, error = serial_utils.serial_open(name)
+        finally:
+            child.kill()
+            child.wait()
+            child.stdout.close()
+            os.close(master)
+            os.close(slave)
+
+        self.assertIsNone(ser)
+        self.assertIn("[device_busy]", error)
+        self.assertIn(f"PID {child.pid}", error)
+        mock_serial_cls.assert_not_called()
 
 
 class TestSerialWrite(unittest.TestCase):

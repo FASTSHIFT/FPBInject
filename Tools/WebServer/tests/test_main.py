@@ -329,10 +329,14 @@ class TestRestoreState(unittest.TestCase):
         """Set up test environment"""
         self.original_device = state.device
         state.device = DeviceState()
+        # auto-connect keeps its port lock on the global state; start clean
+        self.original_port_lock = getattr(state, "port_lock", None)
+        state.port_lock = None
 
     def tearDown(self):
         """Clean up test environment"""
         state.device = self.original_device
+        state.port_lock = self.original_port_lock
 
     def test_restore_state_no_auto_connect(self):
         """Test restore_state when auto_connect is disabled"""
@@ -364,9 +368,12 @@ class TestRestoreState(unittest.TestCase):
 
         mock_restore.assert_called_once()
 
+    @patch("fpbinject.main.acquire_port_lock")
     @patch("fpbinject.main.start_worker")
     @patch("fpbinject.main.serial_open")
-    def test_restore_state_auto_connect_success(self, mock_serial, mock_worker):
+    def test_restore_state_auto_connect_success(
+        self, mock_serial, mock_worker, mock_lock
+    ):
         """Test restore_state with successful auto-connect"""
         state.device.auto_connect = True
         state.device.port = "/dev/ttyUSB0"
@@ -375,26 +382,85 @@ class TestRestoreState(unittest.TestCase):
 
         mock_ser = Mock()
         mock_serial.return_value = (mock_ser, None)
+        lock = Mock()
+        mock_lock.return_value = (lock, None)
 
         main.restore_state()
 
         mock_worker.assert_called_once()
         mock_serial.assert_called_once()
         self.assertEqual(state.device.ser, mock_ser)
+        # the lock is kept for as long as the port stays connected
+        self.assertIs(state.port_lock, lock)
+        lock.release.assert_not_called()
 
+    @patch("fpbinject.main.acquire_port_lock")
     @patch("fpbinject.main.start_worker")
     @patch("fpbinject.main.serial_open")
-    def test_restore_state_auto_connect_failure(self, mock_serial, mock_worker):
+    def test_restore_state_auto_connect_failure(
+        self, mock_serial, mock_worker, mock_lock
+    ):
         """Test restore_state with failed auto-connect"""
         state.device.auto_connect = True
         state.device.port = "/dev/ttyUSB0"
 
         mock_serial.return_value = (None, "Port not found")
+        lock = Mock()
+        mock_lock.return_value = (lock, None)
 
         main.restore_state()
 
         mock_worker.assert_called_once()
         self.assertIsNone(state.device.ser)
+
+    @patch("fpbinject.main.acquire_port_lock")
+    @patch("fpbinject.main.start_worker")
+    @patch("fpbinject.main.serial_open")
+    def test_restore_state_auto_connect_port_in_use_by_program(
+        self, mock_serial, mock_worker, mock_lock
+    ):
+        """A port another program has open is refused, loudly, and unlocked"""
+        state.device.auto_connect = True
+        state.device.port = "/dev/ttyUSB0"
+        lock = Mock()
+        mock_lock.return_value = (lock, None)
+        mock_serial.return_value = (
+            None,
+            "[device_busy] Serial port /dev/ttyUSB0 is already in use by "
+            "minicom (PID 77)",
+        )
+
+        with self.assertLogs(level="ERROR") as logs:
+            main.restore_state()
+
+        self.assertIn("minicom (PID 77)", "\n".join(logs.output))
+        self.assertIsNone(state.device.ser)
+        self.assertIsNone(state.port_lock)
+        lock.release.assert_called_once()
+
+    @patch("fpbinject.main.acquire_port_lock")
+    @patch("fpbinject.main.start_worker")
+    @patch("fpbinject.main.serial_open")
+    def test_restore_state_auto_connect_port_locked_by_other_server(
+        self, mock_serial, mock_worker, mock_lock
+    ):
+        """Another FPBInject process holding the port: not opened, PID reported"""
+        state.device.auto_connect = True
+        state.device.port = "/dev/ttyUSB0"
+        mock_lock.return_value = (
+            None,
+            "[device_busy] Serial port /dev/ttyUSB0 is already in use by another "
+            "FPBInject process (PID 4242)",
+        )
+
+        with self.assertLogs(level="ERROR") as logs:
+            main.restore_state()
+
+        self.assertIn("PID 4242", "\n".join(logs.output))
+        mock_serial.assert_not_called()
+        mock_worker.assert_not_called()
+        self.assertIsNone(state.device.ser)
+        self.assertIsNone(state.port_lock)
 
     @patch(
         "fpbinject.services.file_watcher_manager.start_elf_watcher", return_value=True

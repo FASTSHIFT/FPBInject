@@ -20,11 +20,22 @@ from fpbinject.services.device_worker import (
     start_worker,
     stop_worker,
 )
-from fpbinject.utils.port_lock import PortLock
+from fpbinject.utils.port_lock import acquire_port_lock
 
 logger = logging.getLogger(__name__)
 
 bp = Blueprint("connection", __name__)
+
+
+def _connect_error(error_msg):
+    """Build a connect failure response; a leading "[code] " is the error_code."""
+    error_code = "unknown_error"
+    if error_msg.startswith("["):
+        end = error_msg.find("]")
+        if end > 0:
+            error_code = error_msg[1:end]
+            error_msg = error_msg[end + 2 :]  # strip "[code] " prefix
+    return jsonify({"success": False, "error": error_msg, "error_code": error_code})
 
 
 def _get_helpers():
@@ -124,6 +135,19 @@ def api_connect():
 
     device = state.device
 
+    # Take the cross-process lock before touching the port, so a port another
+    # FPBInject process holds is refused up front. Reconnecting the port this
+    # process already holds keeps its lock.
+    old_lock = getattr(state, "port_lock", None)
+    reuse_lock = old_lock is not None and old_lock.same_port(port)
+    if reuse_lock:
+        lock = old_lock
+    else:
+        lock, lock_error = acquire_port_lock(port)
+        if lock_error:
+            log_error(lock_error)
+            return _connect_error(lock_error)
+
     # Start worker first
     start_worker(device)
 
@@ -163,20 +187,22 @@ def api_connect():
             device.rts_on_connect = rts
 
     if not run_in_device_worker(device, do_connect, timeout=5.0):
+        if not reuse_lock:
+            lock.release()
         return jsonify(
             {"success": False, "error": "Connect timeout", "error_code": "timeout"}
         )
 
     if result["error"]:
-        # Parse error_code from bracketed prefix, e.g. "[permission_denied] ..."
-        error_msg = result["error"]
-        error_code = "unknown_error"
-        if error_msg.startswith("["):
-            end = error_msg.find("]")
-            if end > 0:
-                error_code = error_msg[1:end]
-                error_msg = error_msg[end + 2 :]  # strip "[code] " prefix
-        return jsonify({"success": False, "error": error_msg, "error_code": error_code})
+        # error_code comes from the bracketed prefix, e.g. "[permission_denied] ..."
+        if not reuse_lock:
+            lock.release()
+        return _connect_error(result["error"])
+
+    # Connected: the new lock replaces the one held for a previous port
+    if old_lock is not None and not reuse_lock:
+        old_lock.release()
+    state.port_lock = lock
 
     device.auto_connect = True
     state.save_config()
@@ -184,13 +210,6 @@ def api_connect():
     # Start virtual serial passthrough if enabled
     if getattr(device, "vserial_enable", False):
         _start_vserial(device)
-
-    # Acquire port lock
-    lock = PortLock(port)
-    if lock.acquire():
-        state.port_lock = lock
-    else:
-        logger.warning(f"Could not acquire port lock for {port}")
 
     # Setup toolchain if configured
     fpb = get_fpb_inject()

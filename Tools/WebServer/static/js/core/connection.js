@@ -85,7 +85,10 @@ function buildDiagnosticMessage(errorCode, errorMsg) {
 
   const diag = diagMap[errorCode];
   if (diag) {
-    return `${diag.title}\n\n${diag.hint}`;
+    // device_busy carries who holds the port (program name and PID): show it.
+    const detail =
+      errorCode === 'device_busy' && errorMsg ? `\n\n${errorMsg}` : '';
+    return `${diag.title}${detail}\n\n${diag.hint}`;
   }
   // Fallback: show raw error
   return `${t('messages.connection_failed', 'Connection failed')}: ${errorMsg}\n\n${t('messages.check_port_hint', 'Please check if the device is connected and the port is correct.')}`;
