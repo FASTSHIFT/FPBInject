@@ -86,6 +86,14 @@ class FileTransfer:
     # of about 1 KB on a link down to 19200 baud, plus margin.
     DEFAULT_CMD_TIMEOUT = 1.0
 
+    # Extra wait for a reply whose size is known: this many times the time it
+    # needs on the wire (8N1 = 10 bits per byte). The base wait above absorbs
+    # latency and jitter; this part only grows on a slow link or a big reply.
+    REPLY_WIRE_MARGIN = 2.0
+    # An fread reply is the chunk in base64 plus the echoed command line and
+    # the "[FLOK] FREAD <n> bytes crc=0x.... data=" ... "[FLEND]" framing.
+    FREAD_REPLY_OVERHEAD = 96
+
     def __init__(
         self,
         fpb_inject,
@@ -185,6 +193,19 @@ class FileTransfer:
             if not re.search(expect, body):
                 return "reply does not belong to this command"
         return ""
+
+    def _reply_timeout(self, reply_bytes: int) -> float:
+        """Command timeout for a reply of about ``reply_bytes`` bytes.
+
+        ``DEFAULT_CMD_TIMEOUT`` plus ``REPLY_WIRE_MARGIN`` times the time the
+        reply needs at the configured baud rate. Without a usable baud rate
+        (none configured, not a number) it is just the base timeout.
+        """
+        baud = getattr(getattr(self.fpb, "device", None), "baudrate", None)
+        if isinstance(baud, bool) or not isinstance(baud, (int, float)) or baud <= 0:
+            return self.DEFAULT_CMD_TIMEOUT
+        wire_s = reply_bytes * 10 / baud
+        return self.DEFAULT_CMD_TIMEOUT + self.REPLY_WIRE_MARGIN * wire_s
 
     def _send_cmd(
         self,
@@ -368,7 +389,11 @@ class FileTransfer:
                             f"Cannot reposition to offset {current_offset}",
                         )
 
-            success, response = self._send_cmd(cmd, no_protocol_retry=True)
+            success, response = self._send_cmd(
+                cmd,
+                timeout=self._reply_timeout(size * 4 // 3 + self.FREAD_REPLY_OVERHEAD),
+                no_protocol_retry=True,
+            )
 
             if not success:
                 if attempt < max_retries:

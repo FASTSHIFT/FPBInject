@@ -950,6 +950,74 @@ class TestSendCmd(unittest.TestCase):
         )
 
 
+class TestReplyTimeout(unittest.TestCase):
+    """The reply wait grows with the reply size on a slow link."""
+
+    def make(self, baudrate):
+        fpb = Mock()
+        fpb.device.baudrate = baudrate
+        fpb.send_fl_cmd = Mock(return_value=(True, "[FLOK]"))
+        return FileTransfer(fpb)
+
+    def test_fast_link_stays_at_the_base_timeout(self):
+        ft = self.make(921600)
+        # 1 KB reply: 11 ms on the wire, two of them on top of 1 s
+        self.assertAlmostEqual(ft._reply_timeout(1024), 1.0 + 2 * 1024 * 10 / 921600)
+        self.assertLess(ft._reply_timeout(1024), 1.05)
+
+    def test_slow_link_gets_more_time_for_the_same_reply(self):
+        reply = 752  # a 512 byte fread chunk in base64 plus framing
+        fast, slow = self.make(115200), self.make(9600)
+        self.assertLess(fast._reply_timeout(reply), 1.2)
+        # 0.78 s on the wire at 9600 baud: a fixed 1 s would be a false timeout
+        self.assertAlmostEqual(slow._reply_timeout(reply), 1.0 + 2 * 0.7833, places=2)
+        self.assertGreater(slow._reply_timeout(reply), 2.5)
+
+    def test_grows_with_the_reply_size(self):
+        ft = self.make(19200)
+        sizes = [64, 512, 1024, 4096]
+        values = [ft._reply_timeout(n * 4 // 3 + 96) for n in sizes]
+        self.assertEqual(values, sorted(values))
+        self.assertEqual(len(set(values)), len(values))
+
+    def test_never_below_the_base_timeout(self):
+        self.assertGreaterEqual(self.make(921600)._reply_timeout(0), 1.0)
+        self.assertEqual(self.make(921600)._reply_timeout(0), 1.0)
+
+    def test_unusable_baud_rate_falls_back_to_the_base_timeout(self):
+        for baud in (None, 0, -9600, "115200", True, Mock()):
+            with self.subTest(baud=baud):
+                self.assertEqual(
+                    self.make(baud)._reply_timeout(5000),
+                    FileTransfer.DEFAULT_CMD_TIMEOUT,
+                )
+
+    def test_object_without_device_falls_back(self):
+        ft = FileTransfer(object())
+        self.assertEqual(ft._reply_timeout(5000), FileTransfer.DEFAULT_CMD_TIMEOUT)
+
+    def test_fread_passes_the_computed_timeout(self):
+        ft = self.make(9600)
+        ft.fread(512)
+        _, kwargs = ft.fpb.send_fl_cmd.call_args
+        expected = ft._reply_timeout(512 * 4 // 3 + FileTransfer.FREAD_REPLY_OVERHEAD)
+        self.assertAlmostEqual(kwargs["timeout"], expected)
+        self.assertGreater(kwargs["timeout"], 2.5)
+
+    def test_fread_on_a_fast_link_is_about_the_base_timeout(self):
+        ft = self.make(921600)
+        ft.fread(512)
+        _, kwargs = ft.fpb.send_fl_cmd.call_args
+        self.assertLess(kwargs["timeout"], 1.05)
+
+    def test_other_commands_keep_the_base_timeout(self):
+        """Only fread has a reply whose size is known up front."""
+        ft = self.make(9600)
+        ft.fclose()
+        _, kwargs = ft.fpb.send_fl_cmd.call_args
+        self.assertEqual(kwargs["timeout"], FileTransfer.DEFAULT_CMD_TIMEOUT)
+
+
 class TestFileTransferRetry(unittest.TestCase):
     """Tests for FileTransfer retry functionality."""
 
