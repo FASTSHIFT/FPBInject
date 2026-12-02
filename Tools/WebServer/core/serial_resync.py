@@ -19,8 +19,10 @@ from fpbinject.utils.crc import crc16
 
 logger = logging.getLogger(__name__)
 
-# Seconds to wait for one barrier reply before sending another barrier
-ROUND_TIMEOUT = 2.0
+# Seconds to wait for one barrier reply before sending another barrier. Kept
+# equal to the command timeout of FileTransfer (DEFAULT_CMD_TIMEOUT): the
+# barrier answers a command that timed out, so it must not be slower than it.
+ROUND_TIMEOUT = 1.0
 
 
 def resync_barrier(proto, total_timeout, log_tx, log_rx) -> bool:

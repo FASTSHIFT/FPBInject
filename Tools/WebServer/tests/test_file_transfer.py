@@ -934,15 +934,19 @@ class TestSendCmd(unittest.TestCase):
         self.mock_fpb.send_fl_cmd.return_value = (True, "[FLOK]")
         self.ft._send_cmd("test cmd")
         self.mock_fpb.send_fl_cmd.assert_called_once_with(
-            "test cmd", timeout=2.0, max_retries=3
+            "test cmd", timeout=FileTransfer.DEFAULT_CMD_TIMEOUT, max_retries=3
         )
+
+    def test_default_cmd_timeout_is_one_second(self):
+        """A lost command costs this long; 1 s still covers slow links."""
+        self.assertEqual(FileTransfer.DEFAULT_CMD_TIMEOUT, 1.0)
 
     def test_send_cmd_no_protocol_retry(self):
         """Test _send_cmd with no_protocol_retry=True."""
         self.mock_fpb.send_fl_cmd.return_value = (True, "[FLOK]")
         self.ft._send_cmd("test cmd", no_protocol_retry=True)
         self.mock_fpb.send_fl_cmd.assert_called_once_with(
-            "test cmd", timeout=2.0, max_retries=0
+            "test cmd", timeout=FileTransfer.DEFAULT_CMD_TIMEOUT, max_retries=0
         )
 
 

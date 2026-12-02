@@ -18,7 +18,6 @@ import sys
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).parent.parent))
 
@@ -102,12 +101,6 @@ def make_proto(script):
 
 
 class TestResyncBarrier(unittest.TestCase):
-    def setUp(self):
-        # keep the tests quick while preserving the ratio to the real round
-        p = patch.object(serial_resync, "ROUND_TIMEOUT", 1.0)
-        p.start()
-        self.addCleanup(p.stop)
-
     def run_barrier(self, script, total_timeout=5.0):
         proto = make_proto(script)
         t0 = time.time()
@@ -120,7 +113,7 @@ class TestResyncBarrier(unittest.TestCase):
         ok, elapsed, ser = self.run_barrier(lambda n, line: echo_ok_reply(line))
         self.assertTrue(ok)
         self.assertEqual(len(ser.lines), 1)
-        self.assertLess(elapsed, 0.5)
+        self.assertLess(elapsed, serial_resync.ROUND_TIMEOUT / 2)
 
     def test_stale_reply_before_the_barrier_is_dropped(self):
         """A late reply of an earlier command is not mistaken for the barrier."""
@@ -143,8 +136,10 @@ class TestResyncBarrier(unittest.TestCase):
 
         self.assertTrue(ok)
         self.assertEqual(len(ser.lines), 2)
-        # it used to sit out all of ROUND_TIMEOUT (1.0 s here) before round 2
-        self.assertLess(elapsed, 0.5, f"barrier waited {elapsed:.2f}s")
+        # it used to sit out all of ROUND_TIMEOUT before round 2
+        self.assertLess(
+            elapsed, serial_resync.ROUND_TIMEOUT / 2, f"barrier waited {elapsed:.2f}s"
+        )
 
     def test_error_reply_is_found_with_other_output_around_the_echo(self):
         def script(n, line):
@@ -154,7 +149,7 @@ class TestResyncBarrier(unittest.TestCase):
 
         ok, elapsed, ser = self.run_barrier(script)
         self.assertTrue(ok)
-        self.assertLess(elapsed, 0.5)
+        self.assertLess(elapsed, serial_resync.ROUND_TIMEOUT / 2)
 
     def test_complete_reply_before_the_echo_does_not_end_the_round(self):
         """MARK_END seen before our own line was echoed belongs to someone else.
@@ -174,7 +169,7 @@ class TestResyncBarrier(unittest.TestCase):
         """No reply at all: unchanged behaviour, bounded by total_timeout."""
         ok, elapsed, ser = self.run_barrier(lambda n, line: None, total_timeout=1.2)
         self.assertFalse(ok)
-        self.assertGreaterEqual(elapsed, 1.0)
+        self.assertGreaterEqual(elapsed, serial_resync.ROUND_TIMEOUT)
         self.assertLess(elapsed, 2.5)
 
     def test_no_echo_and_no_barrier_reply_is_not_cut_short(self):
@@ -186,8 +181,8 @@ class TestResyncBarrier(unittest.TestCase):
 
         ok, elapsed, ser = self.run_barrier(script, total_timeout=1.2)
         self.assertFalse(ok)
-        # one round only (the 1.0 s round runs into the 1.2 s deadline); cutting
-        # it short would send barrier after barrier
+        # one round only (it runs into the deadline); cutting it short would
+        # send barrier after barrier
         self.assertLessEqual(len(ser.lines), 2)
 
     def test_round_tokens_are_fresh(self):
@@ -202,7 +197,7 @@ class TestResyncBarrier(unittest.TestCase):
         ok, elapsed, ser = self.run_barrier(script)
         self.assertTrue(ok)
         self.assertEqual(len(set(seen)), 3)
-        self.assertLess(elapsed, 1.0)
+        self.assertLess(elapsed, serial_resync.ROUND_TIMEOUT)
 
 
 if __name__ == "__main__":

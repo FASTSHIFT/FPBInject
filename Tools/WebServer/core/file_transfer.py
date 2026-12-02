@@ -80,6 +80,12 @@ class FileTransfer:
     DEFAULT_DOWNLOAD_CHUNK_SIZE = DEFAULT_DOWNLOAD_CHUNK_SIZE
     DEFAULT_MAX_RETRIES = DEFAULT_TRANSFER_MAX_RETRIES
 
+    # Longest wait for the reply to one command. A reply normally arrives in
+    # milliseconds; the wait only matters when the command was lost on its way
+    # to the device, and then all of it is dead time. Long enough for a reply
+    # of about 1 KB on a link down to 19200 baud, plus margin.
+    DEFAULT_CMD_TIMEOUT = 1.0
+
     def __init__(
         self,
         fpb_inject,
@@ -183,7 +189,7 @@ class FileTransfer:
     def _send_cmd(
         self,
         cmd: str,
-        timeout: float = 2.0,
+        timeout: float = DEFAULT_CMD_TIMEOUT,
         no_protocol_retry: bool = False,
         expect: Optional[str] = None,
     ) -> Tuple[bool, str]:
