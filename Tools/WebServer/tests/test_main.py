@@ -462,6 +462,79 @@ class TestRestoreState(unittest.TestCase):
         self.assertIsNone(state.device.ser)
         self.assertIsNone(state.port_lock)
 
+    # --- auto_connect_serial(): the part main() runs first for --port ---
+
+    def test_auto_connect_serial_nothing_to_do(self):
+        for auto, port in ((False, "/dev/ttyUSB0"), (True, ""), (False, "")):
+            state.device.auto_connect = auto
+            state.device.port = port
+            with (
+                patch("fpbinject.main.serial_open") as mock_serial,
+                patch("fpbinject.main.acquire_port_lock") as mock_lock,
+            ):
+                self.assertIsNone(main.auto_connect_serial())
+            mock_serial.assert_not_called()
+            mock_lock.assert_not_called()
+
+    @patch("fpbinject.main.stop_worker")
+    @patch("fpbinject.main.acquire_port_lock")
+    @patch("fpbinject.main.start_worker")
+    @patch("fpbinject.main.serial_open")
+    def test_auto_connect_serial_success_returns_none(
+        self, mock_serial, mock_worker, mock_lock, mock_stop
+    ):
+        state.device.auto_connect = True
+        state.device.port = "/dev/ttyUSB0"
+        mock_serial.return_value = (Mock(), None)
+        mock_lock.return_value = (Mock(), None)
+
+        self.assertIsNone(main.auto_connect_serial())
+        mock_stop.assert_not_called()
+
+    @patch("fpbinject.main.stop_worker")
+    @patch("fpbinject.main.acquire_port_lock")
+    @patch("fpbinject.main.start_worker")
+    @patch("fpbinject.main.serial_open")
+    def test_auto_connect_serial_returns_the_open_error(
+        self, mock_serial, mock_worker, mock_lock, mock_stop
+    ):
+        state.device.auto_connect = True
+        state.device.port = "/dev/ttyUSB0"
+        lock = Mock()
+        mock_lock.return_value = (lock, None)
+        mock_serial.return_value = (None, "[device_not_found] gone")
+
+        self.assertEqual(main.auto_connect_serial(), "[device_not_found] gone")
+        lock.release.assert_called_once()
+        # a failed connect must not leave the worker thread running
+        mock_stop.assert_called_once_with(state.device)
+        self.assertIsNone(state.port_lock)
+
+    @patch("fpbinject.main.stop_worker")
+    @patch("fpbinject.main.acquire_port_lock")
+    @patch("fpbinject.main.start_worker")
+    @patch("fpbinject.main.serial_open")
+    def test_auto_connect_serial_returns_the_lock_error(
+        self, mock_serial, mock_worker, mock_lock, mock_stop
+    ):
+        state.device.auto_connect = True
+        state.device.port = "/dev/ttyUSB0"
+        mock_lock.return_value = (None, "[device_busy] held by PID 9")
+
+        self.assertEqual(main.auto_connect_serial(), "[device_busy] held by PID 9")
+        mock_worker.assert_not_called()
+        mock_serial.assert_not_called()
+
+    @patch("fpbinject.main.auto_connect_serial")
+    def test_restore_state_connect_flag(self, mock_connect):
+        state.device.auto_connect = False
+        main.restore_state()
+        mock_connect.assert_called_once()
+
+        mock_connect.reset_mock()
+        main.restore_state(connect=False)
+        mock_connect.assert_not_called()
+
     @patch(
         "fpbinject.services.file_watcher_manager.start_elf_watcher", return_value=True
     )
@@ -550,6 +623,136 @@ class TestMain(unittest.TestCase):
         self.assertEqual(cm.exception.code, 1)
         mock_create.assert_not_called()
 
+    def _main_with_serial_port(self, connect_error, port="/dev/ttyACM1", **flags):
+        """Run main() with the serial layer mocked.
+
+        Returns (exit code or None, connect mock, restore mock, create mock).
+        """
+        self.original_device = state.device
+        state.device = DeviceState()
+        if port is not None:
+            flags["port"] = port
+        try:
+            with (
+                patch(
+                    "fpbinject.main.parse_args",
+                    return_value=_make_server_args(skip_port_check=True, **flags),
+                ),
+                patch("fpbinject.main.check_port_available", return_value=True),
+                patch(
+                    "fpbinject.main.auto_connect_serial", return_value=connect_error
+                ) as connect,
+                patch("fpbinject.main.restore_state") as restore,
+                patch("fpbinject.main.create_app", return_value=Mock()) as create,
+                patch("fpbinject.main.threading.Timer"),
+            ):
+                try:
+                    main.main()
+                    code = None
+                except SystemExit as e:
+                    code = e.code
+            return code, connect, restore, create
+        finally:
+            state.device = self.original_device
+
+    def test_main_exits_when_explicit_serial_port_is_unusable(self):
+        """--port that cannot be opened: non-zero exit, nothing else started"""
+        busy = (
+            "[device_busy] Serial port /dev/ttyACM1 is already in use by "
+            "minicom (PID 77): minicom -D /dev/ttyACM1"
+        )
+        with self.assertLogs(level="ERROR") as logs:
+            code, connect, restore, create = self._main_with_serial_port(busy)
+
+        self.assertEqual(code, 1)
+        connect.assert_called_once()
+        restore.assert_not_called()
+        create.assert_not_called()
+        text = "\n".join(logs.output)
+        self.assertIn("Cannot use serial port /dev/ttyACM1", text)
+        self.assertIn("minicom (PID 77)", text)
+        self.assertNotIn("[device_busy]", text.split("Cannot use")[1])
+
+    def test_main_continues_when_explicit_serial_port_connects(self):
+        code, connect, restore, create = self._main_with_serial_port(None)
+
+        self.assertIsNone(code)
+        connect.assert_called_once()
+        create.assert_called_once()
+        # already connected up front: restore_state must not connect again
+        restore.assert_called_once_with(connect=False)
+
+    def test_main_port_from_config_is_not_fatal(self):
+        """No --port flag: a failed auto-connect of the saved port is non-fatal"""
+        code, connect, restore, create = self._main_with_serial_port(
+            "[device_busy] busy", port=None
+        )
+
+        self.assertIsNone(code)
+        connect.assert_not_called()  # main() leaves it to restore_state()
+        restore.assert_called_once_with(connect=True)
+        create.assert_called_once()
+
+    @unittest.skipUnless(sys.platform.startswith("linux"), "needs /proc")
+    def test_server_process_exits_nonzero_for_a_port_held_by_another_program(self):
+        """The real thing: a separate server process, a pty held by a child."""
+        import json
+        import subprocess
+        import tempfile
+
+        master, slave = os.openpty()
+        name = os.ttyname(slave)
+        os.close(slave)  # only the child may hold it
+        holder_code = (
+            "import sys, time; f = open(sys.argv[1], 'rb'); "
+            "print('ready', flush=True); time.sleep(60)"
+        )
+        holder = subprocess.Popen(
+            [sys.executable, "-c", holder_code, name], stdout=subprocess.PIPE
+        )
+        try:
+            self.assertEqual(holder.stdout.readline().strip(), b"ready")
+            with tempfile.TemporaryDirectory() as tmp:
+                cfg = os.path.join(tmp, "config.json")
+                with open(cfg, "w") as f:
+                    json.dump({}, f)
+                launcher = (
+                    "import sys; from fpbinject.main import main; "
+                    "sys.argv = ['fpbinject-server'] + sys.argv[1:]; main()"
+                )
+                env = dict(os.environ, PYTHONPATH=os.pathsep.join(sys.path))
+                proc = subprocess.run(
+                    [
+                        sys.executable,
+                        "-c",
+                        launcher,
+                        "--port",
+                        name,
+                        "--http-port",
+                        "5899",
+                        "--skip-port-check",
+                        "--no-browser",
+                        "--no-mdns",
+                        "--config",
+                        cfg,
+                    ],
+                    env=env,
+                    cwd=tmp,
+                    capture_output=True,
+                    text=True,
+                    timeout=60,
+                )
+        finally:
+            holder.kill()
+            holder.wait()
+            holder.stdout.close()
+            os.close(master)
+
+        output = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 1, output)
+        self.assertNotIn("Web Server Started", output)
+        self.assertIn(f"PID {holder.pid}", output)
+
     @patch("fpbinject.main.threading.Timer")
     @patch("fpbinject.main.create_app")
     @patch("fpbinject.main.restore_state")
@@ -606,13 +809,20 @@ class TestMain(unittest.TestCase):
         mock_restore.assert_called_once()
         mock_app.run.assert_called_once()
 
+    @patch("fpbinject.main.auto_connect_serial", return_value=None)
     @patch("fpbinject.main.threading.Timer")
     @patch("fpbinject.main.create_app")
     @patch("fpbinject.main.restore_state")
     @patch("fpbinject.main.check_port_available", return_value=True)
     @patch("fpbinject.main.parse_args")
     def test_main_applies_serial_port_override(
-        self, mock_args, mock_check, mock_restore, mock_create, mock_timer_cls
+        self,
+        mock_args,
+        mock_check,
+        mock_restore,
+        mock_create,
+        mock_timer_cls,
+        mock_connect,
     ):
         """A --port serial flag overrides config and enables auto-connect."""
         self.original_device = state.device
@@ -636,6 +846,7 @@ class TestMain(unittest.TestCase):
         finally:
             state.device = self.original_device
 
+    @patch("fpbinject.main.auto_connect_serial", return_value=None)
     @patch("fpbinject.main.threading.Timer")
     @patch("fpbinject.main.create_app")
     @patch("fpbinject.main.restore_state")
@@ -650,6 +861,7 @@ class TestMain(unittest.TestCase):
         mock_restore,
         mock_create,
         mock_timer_cls,
+        mock_connect,
     ):
         """Serial flags present -> no interactive config prompt (in-memory)."""
         self.original_device = state.device

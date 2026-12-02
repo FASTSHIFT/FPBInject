@@ -21,6 +21,7 @@ import importlib
 import importlib.metadata
 import logging
 import os
+import re
 import secrets
 import shutil
 import socket
@@ -68,7 +69,7 @@ from flask_cors import CORS  # noqa: E402
 from fpbinject.routes import register_routes  # noqa: E402
 from fpbinject.core.state import state  # noqa: E402
 from fpbinject.fpb_inject import serial_open  # noqa: E402
-from fpbinject.services.device_worker import start_worker  # noqa: E402
+from fpbinject.services.device_worker import start_worker, stop_worker  # noqa: E402
 from fpbinject.services.file_watcher_manager import (  # noqa: E402
     restore_file_watcher,
 )
@@ -375,8 +376,12 @@ def resolve_config_path(cli_config, skip_prompt=False):
     return None
 
 
-def restore_state():
-    """Restore serial connection state and file watcher."""
+def restore_state(connect=True):
+    """Restore serial connection state and file watcher.
+
+    ``connect=False`` skips the serial auto-connect; main() has already done
+    it first when a serial port was given on the command line.
+    """
     device = state.device
 
     # Restore file watcher if auto_compile is enabled
@@ -420,9 +425,22 @@ def restore_state():
         logger.info(f"Auto-starting GDB for ELF: {device.elf_path}")
         start_gdb_async(state)
 
+    if connect:
+        auto_connect_serial()
+
+
+def auto_connect_serial():
+    """Connect to the configured serial port when auto-connect is enabled.
+
+    Returns None when connected, or when there is nothing to do. Otherwise
+    returns the reason the port could not be used (``[code] message``); the
+    failure is logged here either way.
+    """
+    device = state.device
+
     # Check auto-connect conditions
     if not device.auto_connect or not device.port:
-        return
+        return None
 
     logger.info(f"Auto-connecting to {device.port}...")
 
@@ -430,7 +448,7 @@ def restore_state():
     lock, lock_error = acquire_port_lock(device.port)
     if lock_error:
         logger.error(f"Auto-connect failed: {lock_error}")
-        return
+        return lock_error
 
     # Start worker first
     start_worker(device)
@@ -438,8 +456,9 @@ def restore_state():
     ser, error = serial_open(device.port, device.baudrate, device.timeout)
     if error:
         lock.release()
+        stop_worker(device)
         logger.error(f"Auto-connect failed: {error}")
-        return
+        return error
 
     state.port_lock = lock
     device.ser = ser
@@ -459,6 +478,7 @@ def restore_state():
             logger.warning(f"Virtual serial start failed: {vs_err}")
 
     logger.info(f"Auto-connected to {device.port}")
+    return None
 
 
 def main():
@@ -566,13 +586,34 @@ def main():
                 )
                 sys.exit(1)
 
+    # A serial port given on the command line is a request, like --http-port:
+    # connect before starting anything else and exit non-zero when it cannot
+    # be used, so a script launching the server can tell. A port that merely
+    # comes from config.json stays non-fatal (the UI can pick another one).
+    explicit_port = "port" in overrides
+    if explicit_port:
+        connect_error = auto_connect_serial()
+        if connect_error:
+            reason = re.sub(r"^\[\w+\]\s*", "", connect_error)
+            logger.error(f"❌ Cannot use serial port {state.device.port}")
+            logger.error(f"   {reason}")
+            server_cmd, _ = invocation_commands()
+            logger.error("")
+            logger.error("   Options:")
+            logger.error("     Close the program that holds the port, then retry")
+            logger.error(f"     {server_cmd} --port <other port>  - use another port")
+            logger.error(
+                f"     {server_cmd} --no-auto-connect  - start without connecting"
+            )
+            sys.exit(1)
+
     # Generate auth token
     token = None if args.no_auth else secrets.token_hex(4)
 
     app = create_app(auth_token=token)
 
-    # Restore previous state (auto-connect)
-    restore_state()
+    # Restore previous state (auto-connect, unless already done above)
+    restore_state(connect=not explicit_port)
 
     local_url = f"http://127.0.0.1:{args.http_port}"
     try:
