@@ -136,9 +136,9 @@ fl_error_t fl_cmd_fread(fl_context_t* ctx, const cmd_args_t* args) {
     uint16_t crc = fl_crc16(ctx->buf, nread);
 
     /* Output in parts to avoid buffer overflow */
-    fl_print("[FLOK] FREAD %d bytes crc=0x%04X data=", (int)nread, (unsigned)crc);
+    fl_print(FL_MARK_OK " FREAD %d bytes crc=0x%04X data=", (int)nread, (unsigned)crc);
     fl_print_raw(ctx->b64_buf);
-    fl_print_raw("\n[FLEND]\n");
+    fl_print_raw("\n" FL_MARK_END "\n");
     return FL_OK;
 }
 

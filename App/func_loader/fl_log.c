@@ -48,12 +48,12 @@ void fl_log_init(fl_output_cb_t output_cb, void* output_user) {
 FPB_NOINLINE void fl_response(bool ok, const char* fmt, ...) {
     va_list args;
 
-    fl_print_raw(ok ? "[FLOK] " : "[FLERR] ");
+    fl_print_raw(ok ? FL_MARK_OK " " : FL_MARK_ERR " ");
     va_start(args, fmt);
     vsnprintf(log_buf, sizeof(log_buf), fmt, args);
     va_end(args);
     fl_print_raw(log_buf);
-    fl_print_raw("\n[FLEND]\n");
+    fl_print_raw("\n" FL_MARK_END "\n");
 }
 
 FPB_NOINLINE void fl_print(const char* fmt, ...) {

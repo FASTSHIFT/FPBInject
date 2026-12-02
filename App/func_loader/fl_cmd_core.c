@@ -83,9 +83,9 @@ fl_error_t fl_cmd_echoback(fl_context_t* ctx, const cmd_args_t* args) {
     uint16_t crc = fl_crc16(ctx->buf, len);
 
     /* Output in parts to avoid buffer overflow */
-    fl_print("[FLOK] ECHOBACK %d bytes crc=0x%04X data=", len, (unsigned)crc);
+    fl_print(FL_MARK_OK " ECHOBACK %d bytes crc=0x%04X data=", len, (unsigned)crc);
     fl_print_raw(ctx->b64_buf);
-    fl_print_raw("\n[FLEND]\n");
+    fl_print_raw("\n" FL_MARK_END "\n");
     return FL_OK;
 }
 

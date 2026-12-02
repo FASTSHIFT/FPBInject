@@ -36,6 +36,18 @@ extern "C" {
 #include <stdbool.h>
 #include "fpb_attributes.h"
 
+/**
+ * Framing markers of the serial protocol. The host looks for exactly these
+ * strings (Tools/WebServer/core/fl_markers.py), so never spell them out
+ * elsewhere: use these macros. They are string literals and concatenate with
+ * format strings, e.g. fl_print(FL_MARK_OK " READ %d bytes", n).
+ */
+#define FL_MARK_OK "[FLOK]"
+#define FL_MARK_ERR "[FLERR]"
+#define FL_MARK_END "[FLEND]"
+#define FL_MARK_EXIT "[FLEXIT]"
+#define FL_MARK_EXEC "[FLEXEC]"
+
 /* Callback types */
 typedef void (*fl_output_cb_t)(void* user, const char* str);
 

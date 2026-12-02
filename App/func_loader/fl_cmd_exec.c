@@ -154,7 +154,7 @@ fl_error_t fl_cmd_exec(fl_context_t* ctx, const cmd_args_t* args) {
 
     /* Start marker: tells the host the request was accepted and the command
      * is about to run, so it must not resend the whole request any more. */
-    fl_print("[FLEXEC] seq=%d crc=0x%04X\n", (int)seq, (unsigned)exec_start_crc(seq));
+    fl_print(FL_MARK_EXEC " seq=%d crc=0x%04X\n", (int)seq, (unsigned)exec_start_crc(seq));
 
     const int ret = ctx->exec_cb(ctx->exec_user, (const char*)ctx->buf, (uint32_t)args->timeout);
 

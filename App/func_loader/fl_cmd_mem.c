@@ -231,9 +231,9 @@ fl_error_t fl_cmd_read(fl_context_t* ctx, const cmd_args_t* args) {
     resp_crc = fl_crc16_base(resp_crc, buf, len);
 
     /* Output in segments to avoid buffer overflow */
-    fl_print("[FLOK] READ %d bytes crc=0x%04X data=", len, (unsigned)resp_crc);
+    fl_print(FL_MARK_OK " READ %d bytes crc=0x%04X data=", len, (unsigned)resp_crc);
     fl_print_raw(b64_buf);
-    fl_print_raw("\n[FLEND]\n");
+    fl_print_raw("\n" FL_MARK_END "\n");
     return FL_OK;
 }
 
