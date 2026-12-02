@@ -13,6 +13,7 @@ import logging
 import secrets
 import time
 
+from fpbinject.core.fl_markers import MARK_END
 from fpbinject.core.state import tool_log
 from fpbinject.utils.crc import crc16
 
@@ -43,7 +44,7 @@ def resync_barrier(proto, total_timeout, log_tx, log_rx) -> bool:
             if ser.in_waiting:
                 buf += ser.read(ser.in_waiting).decode("utf-8", errors="replace")
                 pos = buf.find(want)
-                if pos >= 0 and "[FLEND]" in buf[pos:]:
+                if pos >= 0 and MARK_END in buf[pos:]:
                     found = True
                     break
             else:

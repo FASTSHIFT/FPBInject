@@ -22,6 +22,13 @@ from fpbinject.core.config_schema import (
     DEFAULT_DOWNLOAD_CHUNK_SIZE,
     DEFAULT_UPLOAD_CHUNK_SIZE,
 )
+from fpbinject.core.fl_markers import (
+    MARK_END,
+    MARK_ERR,
+    MARK_EXIT,
+    MARK_OK,
+    has_result_mark,
+)
 from fpbinject.core.state import tool_log
 
 logger = logging.getLogger(__name__)
@@ -33,10 +40,6 @@ class LogDirection(Enum):
     TX = "TX"
     RX = "RX"
 
-
-# Marker the firmware prints when it leaves the fl loop (see fl_port_nuttx.c).
-# Part of the [FLxxx] protocol family; the only exit confirmation we rely on.
-FL_MODE_EXIT_MARKER = "[FLEXIT]"
 
 # Attempts to leave the fl loop. Every attempt sends a single "q"; a second or
 # third one only covers a lost "q" or a lost marker.
@@ -52,13 +55,13 @@ def note_fl_markers(device, text: str) -> None:
     the terminal) is noticed: ``FPBProtocol`` compares the counter with the
     value it saw when it last put the device into the loop.
     """
-    if FL_MODE_EXIT_MARKER not in text:
+    if MARK_EXIT not in text:
         return
     seen = getattr(device, "fl_exit_seen", 0)
     if not isinstance(seen, int):
         seen = 0
     try:
-        device.fl_exit_seen = seen + text.count(FL_MODE_EXIT_MARKER)
+        device.fl_exit_seen = seen + text.count(MARK_EXIT)
     except Exception:
         pass
 
@@ -135,7 +138,7 @@ class FPBProtocol:
 
     def _learn_mode(self, raw: str) -> bool:
         """Record Mode:/Platform: from an ``info`` reply. False if it is not one."""
-        if "[FLOK]" not in raw:
+        if MARK_OK not in raw:
             return False
         mode = ""
         self.platform_desc = ""
@@ -190,7 +193,7 @@ class FPBProtocol:
             return
         seen = getattr(self.device, "fl_exit_seen", 0)
         if isinstance(seen, int) and seen != self._exit_mark:
-            logger.debug("[FLEXIT] seen on the wire, device left fl mode")
+            logger.debug(f"{MARK_EXIT} seen on the wire, device left fl mode")
             self._in_fl_mode = False
 
     def _read_pending(self, ser, max_wait: float = 0.05) -> str:
@@ -278,9 +281,9 @@ class FPBProtocol:
                 # Forward, don't swallow: keep whatever the device printed.
                 self._log_raw(LogDirection.RX, response)
 
-                if FL_MODE_EXIT_MARKER in response:
+                if MARK_EXIT in response:
                     self._in_fl_mode = False
-                    logger.debug("Exited fl mode ([FLEXIT] confirmed)")
+                    logger.debug(f"Exited fl mode ({MARK_EXIT} confirmed)")
                     return True
 
                 if "command not found" in response:
@@ -289,7 +292,7 @@ class FPBProtocol:
                     return True
 
                 logger.warning(
-                    f"exit_fl_mode: [FLEXIT] not seen "
+                    f"exit_fl_mode: {MARK_EXIT} not seen "
                     f"(attempt {attempt + 1}/{attempts}): {response[:80]!r}"
                 )
         except Exception as e:
@@ -369,7 +372,7 @@ class FPBProtocol:
                     chunk = ser.read(ser.in_waiting).decode("utf-8", errors="replace")
                     response += chunk
                     # Check for explicit end marker first (fast path)
-                    if "[FLEND]" in response:
+                    if MARK_END in response:
                         break
                 else:
                     # Wait a bit before checking again
@@ -381,10 +384,10 @@ class FPBProtocol:
             self._log_raw(LogDirection.RX, response)
 
             # Remove [FLEND] marker from response for processing
-            response = response.replace("[FLEND]", "").strip()
+            response = response.replace(MARK_END, "").strip()
             last_response = response
 
-            if "[FLOK]" in response or "[FLERR]" in response:
+            if has_result_mark(response):
                 if self._is_response_complete(response, full_cmd):
                     break
                 else:
@@ -394,7 +397,7 @@ class FPBProtocol:
             else:
                 again = attempt < max_retries
                 logger.warning(
-                    f"No reply within {timeout:g}s ([FLOK]/[FLERR] missing)"
+                    f"No reply within {timeout:g}s ({MARK_OK}/{MARK_ERR} missing)"
                     f"{', resending' if again else ''}"
                 )
                 tool_log(
@@ -404,7 +407,7 @@ class FPBProtocol:
                 )
                 continue
 
-        if "[FLOK]" in last_response or "[FLERR]" in last_response:
+        if has_result_mark(last_response):
             self.mark_in_fl()
         return last_response
 
@@ -421,13 +424,13 @@ class FPBProtocol:
 
     def _is_response_complete(self, response: str, cmd: str) -> bool:
         """Check if response appears complete."""
-        has_marker = "[FLOK]" in response or "[FLERR]" in response
+        has_marker = has_result_mark(response)
         if not has_marker:
             return False
 
         if "-c read" in cmd or "-c info" in cmd:
-            if "[FLOK]" in response:
-                parts = response.split("[FLOK]", 1)
+            if MARK_OK in response:
+                parts = response.split(MARK_OK, 1)
                 if len(parts) > 1:
                     data_part = parts[1].strip()
                     if data_part:
@@ -488,13 +491,13 @@ class FPBProtocol:
         lines = resp.split("\n")
         for line in reversed(lines):
             line = line.strip()
-            if "[FLOK]" in line:
-                idx = line.find("[FLOK]")
-                msg = line[idx + 6 :].strip()
+            if MARK_OK in line:
+                idx = line.find(MARK_OK)
+                msg = line[idx + len(MARK_OK) :].strip()
                 return {"ok": True, "msg": msg, "raw": resp}
-            elif "[FLERR]" in line:
-                idx = line.find("[FLERR]")
-                msg = line[idx + 7 :].strip()
+            elif MARK_ERR in line:
+                idx = line.find(MARK_ERR)
+                msg = line[idx + len(MARK_ERR) :].strip()
                 return {"ok": False, "msg": msg, "raw": resp}
 
         lower_resp = clean_resp.lower()
@@ -527,7 +530,7 @@ class FPBProtocol:
                 raw = result.get("raw", "")
 
                 # If response has no FLOK marker, device didn't actually respond
-                if "[FLOK]" not in raw:
+                if MARK_OK not in raw:
                     return None, "Device not responding"
 
                 info = {"ok": True, "slots": [], "fpb_version": 1}  # Default to v1
@@ -713,7 +716,8 @@ class FPBProtocol:
         Returns decoded bytes if CRC matches, None on error.
         """
         match = re.search(
-            r"\[FLOK\]\s+READ\s+(\d+)\s+bytes\s+crc=0x([0-9A-Fa-f]+)\s+data=(\S+)",
+            re.escape(MARK_OK)
+            + r"\s+READ\s+(\d+)\s+bytes\s+crc=0x([0-9A-Fa-f]+)\s+data=(\S+)",
             resp,
         )
         if not match:
@@ -951,7 +955,7 @@ class FPBProtocol:
             elapsed_ms = (time.time() - start_time) * 1000
             test_result["response_time_ms"] = round(elapsed_ms, 2)
 
-            if "[FLOK]" in response:
+            if MARK_OK in response:
                 expected_crc = crc16(hex_data.encode("ascii"))
                 crc_match = re.search(r"0x([0-9A-Fa-f]{4})", response)
                 if crc_match:
@@ -966,7 +970,7 @@ class FPBProtocol:
                 else:
                     test_result["passed"] = True
             else:
-                if "[FLERR]" in response:
+                if MARK_ERR in response:
                     test_result["error"] = "Device returned error"
                 elif not response:
                     test_result["error"] = "No response (timeout)"
@@ -1232,7 +1236,7 @@ class FPBProtocol:
             elapsed_ms = (time.time() - start_time) * 1000
             test_result["response_time_ms"] = round(elapsed_ms, 2)
 
-            if "[FLOK]" in response:
+            if MARK_OK in response:
                 # Parse: [FLOK] ECHOBACK {N} bytes crc=0x{CRC} data={base64}
                 data_match = re.search(r"data=(\S+)", response)
                 crc_match = re.search(r"crc=0x([0-9A-Fa-f]{4})", response)
@@ -1256,7 +1260,7 @@ class FPBProtocol:
                 else:
                     test_result["error"] = "No CRC in response"
             else:
-                if "[FLERR]" in response:
+                if MARK_ERR in response:
                     test_result["error"] = "Device returned error"
                 elif not response:
                     test_result["error"] = "No response (timeout)"

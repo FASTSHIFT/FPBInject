@@ -21,6 +21,7 @@ from fpbinject.core.config_schema import (
     DEFAULT_TRANSFER_MAX_RETRIES,
     DEFAULT_UPLOAD_CHUNK_SIZE,
 )
+from fpbinject.core.fl_markers import MARK_ERR, MARK_OK
 from fpbinject.utils.crc import crc16, crc16_update
 
 logger = logging.getLogger(__name__)
@@ -167,14 +168,14 @@ class FileTransfer:
         text after ``[FLOK]``; anything else may be a late reply of an earlier
         command.
         """
-        has_ok = "[FLOK]" in response
-        has_err = "[FLERR]" in response
+        has_ok = MARK_OK in response
+        has_err = MARK_ERR in response
         if not has_ok and not has_err:
             return "no reply"
         if has_ok and has_err:
             return "mixed replies"
         if has_ok and expect:
-            body = response.rsplit("[FLOK]", 1)[1]
+            body = response.rsplit(MARK_OK, 1)[1]
             if not re.search(expect, body):
                 return "reply does not belong to this command"
         return ""

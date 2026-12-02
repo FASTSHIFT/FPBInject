@@ -43,14 +43,19 @@ import time
 from typing import List, Optional
 
 from fpbinject.core.config_schema import DEFAULT_TRANSFER_MAX_RETRIES
+from fpbinject.core.fl_markers import (
+    MARK_END,
+    MARK_ERR,
+    MARK_EXEC,
+    MARK_OK,
+    RESULT_ALT,
+)
 from fpbinject.core.serial_protocol import FPBProtocolError, LogDirection
 from fpbinject.core.state import tool_log
 from fpbinject.utils.crc import crc16_update
 
 logger = logging.getLogger(__name__)
 
-START_MARKER = "[FLEXEC]"
-FRAME_END = "[FLEND]"
 
 # Largest --timeout the device accepts (C int, milliseconds)
 MAX_TIMEOUT_MS = 2**31 - 1
@@ -83,13 +88,15 @@ ERR_SPAWN_FAILED = "spawn_failed"
 ERR_DEVICE_ERROR = "device_error"
 ERR_BUSY = "busy"
 
-_START_RE = re.compile(r"\[FLEXEC\] seq=(-?\d+) crc=0x([0-9A-Fa-f]{4})\s*$")
+_START_RE = re.compile(
+    re.escape(MARK_EXEC) + r" seq=(-?\d+) crc=0x([0-9A-Fa-f]{4})\s*$"
+)
 _RESULT_RE = re.compile(
-    r"\[(FLOK|FLERR)\] EXEC seq=(-?\d+) ret=(-?\d+) crc=0x([0-9A-Fa-f]{4})"
+    "(" + RESULT_ALT + r") EXEC seq=(-?\d+) ret=(-?\d+) crc=0x([0-9A-Fa-f]{4})"
     r"(?P<replay> replay=1)?(?: spawn failed)?\s*$"
 )
-_NO_RECORD_RE = re.compile(r"\[FLERR\] EXEC seq=(-?\d+) no record\s*$")
-_MARKER_RE = re.compile(r"\[(FLOK|FLERR)\]")
+_NO_RECORD_RE = re.compile(re.escape(MARK_ERR) + r" EXEC seq=(-?\d+) no record\s*$")
+_MARKER_RE = re.compile(RESULT_ALT)
 
 # Device replies that mean "the request was damaged in transit and nothing was
 # executed", so the whole request may safely be sent again.
@@ -231,7 +238,7 @@ class ExecResponseParser:
     @property
     def maybe_started(self) -> bool:
         """True once a start line, or the beginning of one, has arrived."""
-        return self.started or START_MARKER in self._pending
+        return self.started or MARK_EXEC in self._pending
 
     def feed(self, text: str) -> None:
         self._pending += text
@@ -270,14 +277,14 @@ class ExecResponseParser:
         if self.complete:
             return
 
-        if FRAME_END in line:
+        if MARK_END in line:
             # A stray [FLEND] (e.g. from the previous command) before anything
             # of ours has shown up is just noise.
             if self.started or self.result or self.frame_error or self.no_record:
                 self.complete = True
             return
 
-        if START_MARKER in line:
+        if MARK_EXEC in line:
             self._start_line(line)
             return
 
@@ -330,7 +337,7 @@ class ExecResponseParser:
             self._add_output(prefix)
             self._unterminated = True
         self.result = _Result(
-            ok=m.group(1) == "FLOK",
+            ok=m.group(1) == MARK_OK,
             ret=ret,
             crc_ok=int(m.group(4), 16) == result_crc(seq, ret),
             replay=m.group("replay") is not None,
@@ -662,7 +669,7 @@ class ExecClient:
         except Exception as e:
             logger.debug(f"exec: liveness probe failed: {e}")
             return False
-        return "[FLOK]" in resp
+        return MARK_OK in resp
 
     # -- result builders ----------------------------------------------------
     def _result(self, t0, success, ret=None, output="", **kw) -> dict:
