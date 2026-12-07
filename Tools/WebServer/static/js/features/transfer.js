@@ -220,7 +220,7 @@ async function uploadFileToDevice(file, remotePath, onProgress) {
         }
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
-        let buffer = '';
+        const splitter = createLineSplitter();
 
         function processStream() {
           // Check for abort
@@ -239,9 +239,9 @@ async function uploadFileToDevice(file, remotePath, onProgress) {
               return;
             }
 
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
+            const lines = splitter.push(
+              decoder.decode(value, { stream: true }),
+            );
 
             for (const line of lines) {
               if (line.startsWith('data: ')) {
@@ -323,7 +323,7 @@ async function downloadFileFromDevice(remotePath, onProgress) {
         }
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
-        let buffer = '';
+        const splitter = createLineSplitter();
 
         function processStream() {
           // Check for abort
@@ -342,9 +342,9 @@ async function downloadFileFromDevice(remotePath, onProgress) {
               return;
             }
 
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n');
-            buffer = lines.pop() || '';
+            const lines = splitter.push(
+              decoder.decode(value, { stream: true }),
+            );
 
             for (const line of lines) {
               if (line.startsWith('data: ')) {

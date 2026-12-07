@@ -392,6 +392,51 @@ module.exports = function (w) {
     it('is async function', () => {
       assertTrue(w.downloadFileFromDevice.constructor.name === 'AsyncFunction');
     });
+    it('reports progress and decodes a result split over many reads', async () => {
+      resetMocks();
+      const bytes = new Uint8Array(30000);
+      for (let i = 0; i < bytes.length; i++) bytes[i] = i % 251;
+      const b64 = Buffer.from(bytes).toString('base64');
+      const progress = (n) =>
+        'data: ' +
+        JSON.stringify({
+          type: 'progress',
+          downloaded: n,
+          total: bytes.length,
+          percent: Math.round((n / bytes.length) * 100),
+          speed: 1,
+          eta: 1,
+          stats: {},
+        }) +
+        '\n\n';
+      const wire =
+        progress(10000) +
+        progress(20000) +
+        'data: ' +
+        JSON.stringify({
+          type: 'result',
+          success: true,
+          data: b64,
+          size: bytes.length,
+        }) +
+        '\n\n';
+      // 700-byte reads cut events and the long result line at arbitrary places
+      const pieces = [];
+      for (let i = 0; i < wire.length; i += 700) {
+        pieces.push(wire.slice(i, i + 700));
+      }
+      assertTrue(pieces.length > 40);
+      setFetchResponse('/api/transfer/download', { _stream: pieces });
+      const seen = [];
+      const result = await w.downloadFileFromDevice('/data/a.bin', (done) =>
+        seen.push(done),
+      );
+      assertTrue(result.success);
+      assertEqual(seen.length, 2);
+      assertEqual(seen[0], 10000);
+      assertEqual(seen[1], 20000);
+      assertEqual(result.blob.size, bytes.length);
+    });
   });
 
   describe('refreshDeviceFiles Function', () => {

@@ -355,16 +355,14 @@ async function openManualPatchTab(funcName, origAddr = null) {
 
         const reader = response.body.getReader();
         const decoder = new TextDecoder();
-        let buffer = '';
+        const splitter = createLineSplitter();
         let result = { decompiled: null, notInstalled: false };
 
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
 
-          buffer += decoder.decode(value, { stream: true });
-          const lines = buffer.split('\n');
-          buffer = lines.pop();
+          const lines = splitter.push(decoder.decode(value, { stream: true }));
 
           for (const line of lines) {
             if (line.startsWith('data: ')) {
