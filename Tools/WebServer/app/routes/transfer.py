@@ -762,7 +762,9 @@ def api_transfer_download():
                     }
                     return
 
-                file_data = b""
+                # bytearray: `bytes += chunk` copies everything downloaded so far
+                # on every chunk, so the transfer slows down as the file grows.
+                file_data = bytearray()
                 chunk_size = ft.download_chunk_size
                 current_offset = 0
                 ft.reset_stats()  # Reset stats before transfer
@@ -802,6 +804,8 @@ def api_transfer_download():
                     if cancelled:
                         ft.fclose()
                         return
+
+                file_data = bytes(file_data)
 
                 # Always verify CRC
                 if len(file_data) > 0:

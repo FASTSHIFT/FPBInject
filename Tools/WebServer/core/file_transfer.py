@@ -1028,7 +1028,9 @@ class FileTransfer:
             return False, b"", f"Failed to open file: {msg}"
 
         try:
-            data = b""
+            # bytearray: `bytes += chunk` copies everything downloaded so far
+            # on every chunk, so the transfer slows down as the file grows.
+            buf = bytearray()
             current_offset = 0
             while True:
                 if _cancelled():
@@ -1046,10 +1048,12 @@ class FileTransfer:
                 if msg == "EOF" or len(chunk) == 0:
                     break
 
-                data += chunk
+                buf += chunk
                 current_offset += len(chunk)
                 if progress_cb:
-                    progress_cb(len(data), total_size)
+                    progress_cb(len(buf), total_size)
+
+            data = bytes(buf)
 
             # Close file first, then verify CRC by reopening read-only
             success, msg = self.fclose()
