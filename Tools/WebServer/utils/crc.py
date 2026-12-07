@@ -7,7 +7,11 @@
 CRC calculation utilities for FPBInject WebServer.
 """
 
-# CRC-16-CCITT Table
+import binascii
+
+# CRC-16-CCITT table, kept as the reference the tests check crc16() against.
+# crc16()/crc16_update() use binascii.crc_hqx, which is the same algorithm in C
+# (about 100x faster; a byte loop in Python costs several seconds per 80 MB).
 CRC16_TABLE = [
     0x0000,
     0x1021,
@@ -270,7 +274,7 @@ CRC16_TABLE = [
 
 def crc16(data: bytes) -> int:
     """
-    Calculate CRC-16-CCITT checksum.
+    Calculate CRC-16-CCITT checksum (poly 0x1021, init 0xFFFF).
 
     Args:
         data: Input bytes
@@ -278,10 +282,7 @@ def crc16(data: bytes) -> int:
     Returns:
         16-bit CRC value
     """
-    crc = 0xFFFF
-    for byte in data:
-        crc = ((crc << 8) ^ CRC16_TABLE[(crc >> 8) ^ byte]) & 0xFFFF
-    return crc
+    return binascii.crc_hqx(data, 0xFFFF)
 
 
 def crc16_update(crc: int, data: bytes) -> int:
@@ -294,6 +295,4 @@ def crc16_update(crc: int, data: bytes) -> int:
     Returns:
         Updated 16-bit CRC value
     """
-    for byte in data:
-        crc = ((crc << 8) ^ CRC16_TABLE[(crc >> 8) ^ byte]) & 0xFFFF
-    return crc
+    return binascii.crc_hqx(data, crc)
