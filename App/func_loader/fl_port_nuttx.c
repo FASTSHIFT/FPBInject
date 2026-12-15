@@ -106,6 +106,20 @@
 #define FL_NUTTX_HAVE_EXEC 0
 #endif
 
+/* Echo switch (see fl_echo_cb_t); the host tests set the macro on the command line */
+#ifndef FL_NUTTX_ECHO_CTRL
+#ifdef CONFIG_FPBINJECT_ECHO_CTRL
+#define FL_NUTTX_ECHO_CTRL 1
+#else
+#define FL_NUTTX_ECHO_CTRL 0
+#endif
+#endif
+
+#if FL_NUTTX_ECHO_CTRL
+#include <termios.h>
+#include <unistd.h>
+#endif
+
 #ifndef FL_NUTTX_BUF_SIZE
 #define FL_NUTTX_BUF_SIZE -1
 #endif
@@ -135,6 +149,42 @@ static void nuttx_flush_dcache_cb(uintptr_t start, uintptr_t end) {
 static void nuttx_invalidate_icache_cb(uintptr_t start, uintptr_t end) {
     up_invalidate_icache(start, end);
 }
+
+#if FL_NUTTX_ECHO_CTRL
+/**
+ * @brief Echo callback: set or clear ECHO on the console fl reads its commands from
+ *
+ * The flag lives in the tty driver and is read with tcgetattr(), so this is the
+ * same call `stty -echo` makes. It does not touch the baud rate or any other
+ * setting, and it does not wait for the transmit queue to drain.
+ *
+ * It keeps no state: switching on always sets ECHO. If a killed fl left the
+ * echo off, the next fl that ends a transfer or exits sets it again.
+ *
+ * @param user    Unused
+ * @param enable  true = echo, false = no echo
+ * @return 0 on success, negative errno when the console has no termios support
+ */
+static int nuttx_echo_cb(void* user, bool enable) {
+    (void)user;
+    struct termios tio;
+
+    if (tcgetattr(STDIN_FILENO, &tio) < 0) {
+        return errno ? -errno : -EIO;
+    }
+
+    if (enable) {
+        tio.c_lflag |= ECHO;
+    } else {
+        tio.c_lflag &= ~ECHO;
+    }
+
+    if (tcsetattr(STDIN_FILENO, TCSANOW, &tio) < 0) {
+        return errno ? -errno : -EIO;
+    }
+    return 0;
+}
+#endif /* FL_NUTTX_ECHO_CTRL */
 
 #if FL_NUTTX_EXEC_INHERIT_PRIORITY
 /**
@@ -300,6 +350,10 @@ static int interactive_mode(fl_context_t* ctx, int argc_first, char** argv_first
         }
     }
 
+    /* The shell gets the console back: it must echo what is typed, even when
+     * the last command was a write that switched the echo off. */
+    fl_echo_restore(ctx);
+
     /* Explicit exit marker (host detects this instead of guessing the shell
      * prompt). Uses the [FLxxx] protocol family; fires on every exit path. */
     printf(FL_MARK_EXIT "\n");
@@ -328,6 +382,9 @@ int main(int argc, char** argv) {
 #if FL_NUTTX_HAVE_EXEC
         /* without a back-end exec_cb stays NULL ("No exec_cb") */
         ctx.exec_cb = nuttx_exec_cb;
+#endif
+#if FL_NUTTX_ECHO_CTRL
+        ctx.echo_cb = nuttx_echo_cb;
 #endif
 
         /* Initialize allocator */

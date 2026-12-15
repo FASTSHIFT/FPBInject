@@ -125,6 +125,55 @@ bool fl_verify_crc(int crc, uint16_t calc) {
 }
 
 /* ===========================
+   CONSOLE ECHO
+   =========================== */
+
+/**
+ * @brief What a command wants of the console echo (a column of the command table)
+ *
+ * Bulk writes (OFF) carry a long payload in the request line and get a short
+ * reply, so echoing the line costs a second trip of the whole line. A write
+ * that fails is repeated, and the host then sends fseek (position) or echo
+ * (resync barrier) in between. Those two (KEEP) must not switch the echo back
+ * on, or every repeat would echo one long line and switch it off again. The
+ * transfer ends with the first command that is none of these (ON; fclose for a
+ * file).
+ */
+typedef enum {
+    FL_ECHO_KEEP, /* leave the echo as it is */
+    FL_ECHO_OFF,  /* a bulk write: no echo */
+    FL_ECHO_ON,   /* anything else: echo */
+} fl_echo_want_t;
+
+/**
+ * @brief Switch the console echo off (off = true) or back on, only on a change
+ *
+ * The callback runs at most twice per run of write commands. A failure to
+ * switch the echo off is remembered and the echo is left alone from then on.
+ * A failure to switch it back on is not: the state stays "off" and the next
+ * command tries again, so a failing port cannot leave the console silent.
+ */
+static void fl_echo_set(fl_context_t* ctx, bool off) {
+    if (!ctx->echo_cb || ctx->echo_off == off) {
+        return;
+    }
+    if (off && ctx->echo_failed) {
+        return;
+    }
+    if (ctx->echo_cb(ctx->echo_user, !off) < 0) {
+        if (off) {
+            ctx->echo_failed = true;
+        }
+        return;
+    }
+    ctx->echo_off = off;
+}
+
+void fl_echo_restore(fl_context_t* ctx) {
+    fl_echo_set(ctx, false);
+}
+
+/* ===========================
    COMMAND DISPATCH TABLE
    =========================== */
 
@@ -134,39 +183,40 @@ bool fl_verify_crc(int crc, uint16_t calc) {
 typedef struct {
     const char* name;
     cmd_handler_t handler;
+    fl_echo_want_t echo; /* what the command wants of the console echo */
 } cmd_entry_t;
 
 /* clang-format off */
 static const cmd_entry_t s_cmd_table[] = {
     /* Core commands */
-    { "ping",     fl_cmd_ping     },
-    { "echo",     fl_cmd_echo     },
-    { "echoback", fl_cmd_echoback },
-    { "info",     fl_cmd_info     },
-    { "alloc",    fl_cmd_alloc    },
-    { "upload",   fl_cmd_upload   },
-    { "read",     fl_cmd_read     },
-    { "write",    fl_cmd_write    },
-    { "patch",    fl_cmd_patch    },
-    { "tpatch",   fl_cmd_tpatch   },
-    { "dpatch",   fl_cmd_dpatch   },
-    { "unpatch",  fl_cmd_unpatch  },
-    { "enable",   fl_cmd_enable   },
-    { "hello",    fl_cmd_hello    },
-    { "exec",     fl_cmd_exec     },
+    { "ping",     fl_cmd_ping,     FL_ECHO_ON   },
+    { "echo",     fl_cmd_echo,     FL_ECHO_KEEP },
+    { "echoback", fl_cmd_echoback, FL_ECHO_ON   },
+    { "info",     fl_cmd_info,     FL_ECHO_ON   },
+    { "alloc",    fl_cmd_alloc,    FL_ECHO_ON   },
+    { "upload",   fl_cmd_upload,   FL_ECHO_OFF  },
+    { "read",     fl_cmd_read,     FL_ECHO_ON   },
+    { "write",    fl_cmd_write,    FL_ECHO_OFF  },
+    { "patch",    fl_cmd_patch,    FL_ECHO_ON   },
+    { "tpatch",   fl_cmd_tpatch,   FL_ECHO_ON   },
+    { "dpatch",   fl_cmd_dpatch,   FL_ECHO_ON   },
+    { "unpatch",  fl_cmd_unpatch,  FL_ECHO_ON   },
+    { "enable",   fl_cmd_enable,   FL_ECHO_ON   },
+    { "hello",    fl_cmd_hello,    FL_ECHO_ON   },
+    { "exec",     fl_cmd_exec,     FL_ECHO_ON   },
 #if FL_USE_FILE
     /* File transfer commands */
-    { "fopen",    fl_cmd_fopen    },
-    { "fwrite",   fl_cmd_fwrite   },
-    { "fread",    fl_cmd_fread    },
-    { "fclose",   fl_cmd_fclose   },
-    { "fcrc",     fl_cmd_fcrc     },
-    { "fseek",    fl_cmd_fseek    },
-    { "fstat",    fl_cmd_fstat    },
-    { "flist",    fl_cmd_flist    },
-    { "fremove",  fl_cmd_fremove  },
-    { "fmkdir",   fl_cmd_fmkdir   },
-    { "frename",  fl_cmd_frename  },
+    { "fopen",    fl_cmd_fopen,    FL_ECHO_ON   },
+    { "fwrite",   fl_cmd_fwrite,   FL_ECHO_OFF  },
+    { "fread",    fl_cmd_fread,    FL_ECHO_ON   },
+    { "fclose",   fl_cmd_fclose,   FL_ECHO_ON   },
+    { "fcrc",     fl_cmd_fcrc,     FL_ECHO_ON   },
+    { "fseek",    fl_cmd_fseek,    FL_ECHO_KEEP },
+    { "fstat",    fl_cmd_fstat,    FL_ECHO_ON   },
+    { "flist",    fl_cmd_flist,    FL_ECHO_ON   },
+    { "fremove",  fl_cmd_fremove,  FL_ECHO_ON   },
+    { "fmkdir",   fl_cmd_fmkdir,   FL_ECHO_ON   },
+    { "frename",  fl_cmd_frename,  FL_ECHO_ON   },
 #endif
 };
 /* clang-format on */
@@ -225,6 +275,12 @@ fl_error_t fl_exec_cmd(fl_context_t* ctx, int argc, const char** argv) {
     /* Lookup command in dispatch table */
     for (size_t i = 0; i < CMD_TABLE_SIZE; i++) {
         if (strcmp(args.cmd, s_cmd_table[i].name) == 0) {
+            /* The console echoes a line when this task reads it, so what is set
+             * here applies from the next line on; the line that got us here was
+             * echoed (or not) by the state of the command before. */
+            if (s_cmd_table[i].echo != FL_ECHO_KEEP) {
+                fl_echo_set(ctx, s_cmd_table[i].echo == FL_ECHO_OFF);
+            }
             return s_cmd_table[i].handler(ctx, &args);
         }
     }

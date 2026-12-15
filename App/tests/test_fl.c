@@ -2923,6 +2923,280 @@ void test_exec_info_reports_state(void) {
 }
 
 /* ============================================================================
+ * Console Echo Switch
+ *
+ * While bulk writes (fwrite, upload, write) arrive, fl asks the platform to
+ * switch the console echo off through echo_cb. fseek and echo, which a host
+ * sends between two attempts of a write, leave it alone; any other command
+ * and fl_echo_restore() switch it back on. The callback runs only on a change.
+ * The commands run without arguments: they fail, which is of no interest here.
+ * ============================================================================ */
+static int g_echo_calls;
+static int g_echo_on_calls;
+static int g_echo_off_calls;
+static int g_echo_last_enable;
+static int g_echo_fail_off; /* the callback refuses to switch the echo off */
+static int g_echo_fail_on;  /* the callback refuses to switch the echo on */
+static void* g_echo_user_seen;
+static int g_echo_marker;
+
+static int mock_echo_cb(void* user, bool enable) {
+    g_echo_calls++;
+    g_echo_last_enable = enable;
+    g_echo_user_seen = user;
+    if (enable) {
+        g_echo_on_calls++;
+        return g_echo_fail_on ? -5 : 0;
+    }
+    g_echo_off_calls++;
+    return g_echo_fail_off ? -5 : 0;
+}
+
+static void setup_echo(void) {
+    setup_loader();
+    g_echo_calls = 0;
+    g_echo_on_calls = 0;
+    g_echo_off_calls = 0;
+    g_echo_last_enable = -1;
+    g_echo_fail_off = 0;
+    g_echo_fail_on = 0;
+    g_echo_user_seen = NULL;
+    test_ctx.echo_cb = mock_echo_cb;
+    test_ctx.echo_user = &g_echo_marker;
+    fl_init(&test_ctx);
+}
+
+/* Run "fl -c <cmd>" through the real dispatcher (no CRC added) */
+static void echo_run(const char* cmd) {
+    const char* argv[] = {"fl", "-c", cmd};
+    mock_output_reset();
+    (void)(fl_exec_cmd)(&test_ctx, 3, argv);
+}
+
+void test_echo_write_switches_off_once(void) {
+    setup_echo();
+    echo_run("fwrite");
+    TEST_ASSERT_EQUAL(1, g_echo_calls);
+    TEST_ASSERT_EQUAL(1, g_echo_off_calls);
+    TEST_ASSERT_EQUAL(0, g_echo_last_enable);
+    TEST_ASSERT_TRUE(test_ctx.echo_off);
+    TEST_ASSERT_TRUE(g_echo_user_seen == &g_echo_marker);
+    for (int i = 0; i < 20; i++) {
+        echo_run("fwrite");
+    }
+    TEST_ASSERT_EQUAL(1, g_echo_calls);
+}
+
+void test_echo_other_command_switches_on(void) {
+    setup_echo();
+    echo_run("fwrite");
+    echo_run("ping");
+    TEST_ASSERT_EQUAL(2, g_echo_calls);
+    TEST_ASSERT_EQUAL(1, g_echo_on_calls);
+    TEST_ASSERT_EQUAL(1, g_echo_last_enable);
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+    echo_run("ping");
+    echo_run("info");
+    TEST_ASSERT_EQUAL(2, g_echo_calls);
+}
+
+void test_echo_upload_and_write_are_bulk_writes(void) {
+    setup_echo();
+    echo_run("upload");
+    TEST_ASSERT_TRUE(test_ctx.echo_off);
+    TEST_ASSERT_EQUAL(1, g_echo_calls);
+    echo_run("write");
+    TEST_ASSERT_EQUAL(1, g_echo_calls);
+    echo_run("read");
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+    TEST_ASSERT_EQUAL(2, g_echo_calls);
+}
+
+void test_echo_reads_leave_it_on(void) {
+    setup_echo();
+    echo_run("read");
+    echo_run("fread");
+    echo_run("fcrc");
+    TEST_ASSERT_EQUAL(0, g_echo_calls);
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+}
+
+/* A write that fails is repeated; the host sends fseek (position) and echo
+ * (resync barrier) in between. They must not switch the echo back on. */
+void test_echo_retry_commands_keep_it_off(void) {
+    setup_echo();
+    echo_run("fopen");
+    echo_run("fwrite");
+    TEST_ASSERT_EQUAL(1, g_echo_calls);
+    echo_run("fseek");
+    echo_run("fwrite");
+    echo_run("echo");
+    echo_run("echo");
+    echo_run("fseek");
+    echo_run("fwrite");
+    TEST_ASSERT_EQUAL(1, g_echo_calls);
+    TEST_ASSERT_TRUE(test_ctx.echo_off);
+    echo_run("fclose");
+    TEST_ASSERT_EQUAL(2, g_echo_calls);
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+}
+
+void test_echo_fseek_and_echo_alone_change_nothing(void) {
+    setup_echo();
+    echo_run("echo");
+    echo_run("fseek");
+    TEST_ASSERT_EQUAL(0, g_echo_calls);
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+}
+
+/* echoback is a different command from echo: it is not part of a write */
+void test_echo_echoback_is_not_the_barrier(void) {
+    setup_echo();
+    echo_run("fwrite");
+    echo_run("echoback");
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+    TEST_ASSERT_EQUAL(2, g_echo_calls);
+}
+
+void test_echo_whole_file_upload_is_two_calls(void) {
+    setup_echo();
+    echo_run("fopen");
+    for (int i = 0; i < 100; i++) {
+        echo_run("fwrite");
+    }
+    echo_run("fclose");
+    TEST_ASSERT_EQUAL(2, g_echo_calls);
+    TEST_ASSERT_EQUAL(1, g_echo_off_calls);
+    TEST_ASSERT_EQUAL(1, g_echo_on_calls);
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+}
+
+/* The host went away in the middle of a transfer: whoever comes next starts
+ * with a command that is none of the write family and gets the echo back. */
+void test_echo_interrupted_transfer_is_restored_by_next_command(void) {
+    setup_echo();
+    echo_run("fwrite");
+    echo_run("fwrite");
+    echo_run("info");
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+    TEST_ASSERT_EQUAL(1, g_echo_on_calls);
+}
+
+void test_echo_unparsable_line_leaves_state_alone(void) {
+    setup_echo();
+    echo_run("fwrite");
+    const char* damaged[] = {"fl", "-c", "fwrite", "-r", "12x"};
+    (void)(fl_exec_cmd)(&test_ctx, 5, damaged);
+    const char* no_cmd[] = {"fl", "-r", "1"};
+    (void)(fl_exec_cmd)(&test_ctx, 3, no_cmd);
+    TEST_ASSERT_TRUE(test_ctx.echo_off);
+    TEST_ASSERT_EQUAL(1, g_echo_calls);
+}
+
+void test_echo_unknown_command_leaves_state_alone(void) {
+    setup_echo();
+    echo_run("fwrite");
+    echo_run("no_such_command");
+    TEST_ASSERT_TRUE(test_ctx.echo_off);
+    TEST_ASSERT_EQUAL(1, g_echo_calls);
+}
+
+void test_echo_restore(void) {
+    setup_echo();
+    fl_echo_restore(&test_ctx);
+    TEST_ASSERT_EQUAL(0, g_echo_calls); /* never switched off: nothing to restore */
+    echo_run("fwrite");
+    fl_echo_restore(&test_ctx);
+    TEST_ASSERT_EQUAL(2, g_echo_calls);
+    TEST_ASSERT_EQUAL(1, g_echo_last_enable);
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+    fl_echo_restore(&test_ctx);
+    TEST_ASSERT_EQUAL(2, g_echo_calls);
+}
+
+void test_echo_no_callback(void) {
+    setup_echo();
+    test_ctx.echo_cb = NULL;
+    echo_run("fwrite");
+    echo_run("ping");
+    TEST_ASSERT(mock_output_contains("PONG")); /* the command itself still ran */
+    fl_echo_restore(&test_ctx);
+    TEST_ASSERT_EQUAL(0, g_echo_calls);
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+}
+
+/* Switching the echo off fails: remembered, not tried again, commands still run */
+void test_echo_switch_off_failure_is_not_retried(void) {
+    setup_echo();
+    g_echo_fail_off = 1;
+    echo_run("fwrite");
+    TEST_ASSERT_TRUE(test_ctx.echo_failed);
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+    TEST_ASSERT_EQUAL(1, g_echo_calls);
+    echo_run("fwrite");
+    echo_run("upload");
+    TEST_ASSERT_EQUAL(1, g_echo_calls);
+    echo_run("ping");
+    TEST_ASSERT(mock_output_contains("PONG"));
+}
+
+/* Switching the echo back on fails: it stays "off" and the next command tries
+ * again, so a failing port cannot leave the console silent for good. */
+void test_echo_switch_on_failure_is_retried(void) {
+    setup_echo();
+    echo_run("fwrite");
+    g_echo_fail_on = 1;
+    echo_run("ping");
+    TEST_ASSERT_TRUE(test_ctx.echo_off);
+    TEST_ASSERT_FALSE(test_ctx.echo_failed);
+    TEST_ASSERT_EQUAL(1, g_echo_on_calls);
+    echo_run("ping");
+    TEST_ASSERT_EQUAL(2, g_echo_on_calls);
+    g_echo_fail_on = 0;
+    echo_run("ping");
+    TEST_ASSERT_EQUAL(3, g_echo_on_calls);
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+    echo_run("ping");
+    TEST_ASSERT_EQUAL(3, g_echo_on_calls);
+}
+
+/* A refused switch-off disables the feature, but never blocks the restore */
+void test_echo_switch_off_failure_does_not_block_restore(void) {
+    setup_echo();
+    echo_run("fwrite");
+    echo_run("ping");
+    g_echo_fail_off = 1;
+    echo_run("fwrite");
+    TEST_ASSERT_TRUE(test_ctx.echo_failed);
+    fl_echo_restore(&test_ctx);
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+}
+
+void test_echo_info_reports_state(void) {
+    setup_echo();
+    const char* argv[] = {"fl", "-c", "info"};
+    mock_output_reset();
+    (void)(fl_exec_cmd)(&test_ctx, 3, argv);
+    TEST_ASSERT(mock_output_contains("Echo: auto\n"));
+    /* info is not a write: it switches the echo back on before it reports */
+    echo_run("fwrite");
+    TEST_ASSERT_TRUE(test_ctx.echo_off);
+    mock_output_reset();
+    (void)(fl_exec_cmd)(&test_ctx, 3, argv);
+    TEST_ASSERT(mock_output_contains("Echo: auto\n"));
+    TEST_ASSERT_FALSE(test_ctx.echo_off);
+    test_ctx.echo_failed = true;
+    mock_output_reset();
+    (void)(fl_exec_cmd)(&test_ctx, 3, argv);
+    TEST_ASSERT(mock_output_contains("Echo: fixed"));
+    test_ctx.echo_failed = false;
+    test_ctx.echo_cb = NULL;
+    mock_output_reset();
+    (void)(fl_exec_cmd)(&test_ctx, 3, argv);
+    TEST_ASSERT(mock_output_contains("Echo: fixed"));
+}
+
+/* ============================================================================
  * Test Runner
  * ============================================================================ */
 
@@ -3126,5 +3400,25 @@ void run_loader_tests(void) {
     RUN_TEST(test_exec_query_requires_seq);
     RUN_TEST(test_exec_query_never_calls_callback);
     RUN_TEST(test_exec_info_reports_state);
+    TEST_SUITE_END();
+
+    TEST_SUITE_BEGIN("func_loader - Console Echo Switch");
+    RUN_TEST(test_echo_write_switches_off_once);
+    RUN_TEST(test_echo_other_command_switches_on);
+    RUN_TEST(test_echo_upload_and_write_are_bulk_writes);
+    RUN_TEST(test_echo_reads_leave_it_on);
+    RUN_TEST(test_echo_retry_commands_keep_it_off);
+    RUN_TEST(test_echo_fseek_and_echo_alone_change_nothing);
+    RUN_TEST(test_echo_echoback_is_not_the_barrier);
+    RUN_TEST(test_echo_whole_file_upload_is_two_calls);
+    RUN_TEST(test_echo_interrupted_transfer_is_restored_by_next_command);
+    RUN_TEST(test_echo_unparsable_line_leaves_state_alone);
+    RUN_TEST(test_echo_unknown_command_leaves_state_alone);
+    RUN_TEST(test_echo_restore);
+    RUN_TEST(test_echo_no_callback);
+    RUN_TEST(test_echo_switch_off_failure_is_not_retried);
+    RUN_TEST(test_echo_switch_on_failure_is_retried);
+    RUN_TEST(test_echo_switch_off_failure_does_not_block_restore);
+    RUN_TEST(test_echo_info_reports_state);
     TEST_SUITE_END();
 }

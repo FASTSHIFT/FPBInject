@@ -7,10 +7,11 @@
  * The port source is #included here so its static functions (nuttx_exec_cb,
  * the output/cache callbacks) can be tested directly and its main() can be
  * driven end to end with a scripted stdin. The NuttX headers come from
- * Tools/nuttx_mock and the C library's system() is replaced by a mock, so
- * no shell is ever started. The target is compiled with
- * -D__NuttX__ -DCONFIG_SYSTEM_SYSTEM=1 (the setup in which the port installs
- * its exec callback).
+ * Tools/nuttx_mock and the C library's system(), tcgetattr() and tcsetattr()
+ * are replaced by mocks, so no shell is started and no terminal is touched.
+ * The target is compiled with -D__NuttX__ -DCONFIG_SYSTEM_SYSTEM=1 (the setup
+ * in which the port installs its exec callback) and -DFL_NUTTX_ECHO_CTRL=1
+ * (the console echo switch).
  */
 #include "test_framework.h"
 #include "mock_hardware.h"
@@ -21,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <termios.h>
 #include <unistd.h>
 
 /* ============================================================================
@@ -43,11 +45,56 @@ int mock_system(const char* cmd) {
     return g_system_ret;
 }
 
-/* Pull in the port with system() redirected and its main() renamed */
+/* ============================================================================
+ * Mock termios: one fake console whose lflag is all the port looks at
+ * ============================================================================ */
+static struct termios g_tio;
+static int g_tcget_calls;
+static int g_tcset_calls;
+static int g_tcget_fail;       /* errno to fail tcgetattr with, 0 = succeed */
+static int g_tcset_fail;       /* errno to fail tcsetattr with, 0 = succeed */
+static bool g_tcfail_no_errno; /* fail without setting errno */
+static int g_tcget_last_fd;
+static int g_tcset_last_fd;
+static int g_tcset_last_opt;
+static long g_tcset_out_pos; /* stdout position when tcsetattr last ran */
+static int mock_tcgetattr(int fd, struct termios* t);
+static int mock_tcsetattr(int fd, int opt, const struct termios* t);
+
+static int mock_tcgetattr(int fd, struct termios* t) {
+    g_tcget_last_fd = fd;
+    g_tcget_calls++;
+    if (g_tcget_fail || g_tcfail_no_errno) {
+        errno = g_tcfail_no_errno ? 0 : g_tcget_fail;
+        return -1;
+    }
+    *t = g_tio;
+    return 0;
+}
+
+static int mock_tcsetattr(int fd, int opt, const struct termios* t) {
+    g_tcset_calls++;
+    g_tcset_last_fd = fd;
+    g_tcset_last_opt = opt;
+    if (g_tcset_fail || g_tcfail_no_errno) {
+        errno = g_tcfail_no_errno ? 0 : g_tcset_fail;
+        return -1;
+    }
+    g_tio = *t;
+    fflush(stdout);
+    g_tcset_out_pos = ftell(stdout);
+    return 0;
+}
+
+/* Pull in the port with system() and termios redirected and its main() renamed */
 #define system mock_system
+#define tcgetattr mock_tcgetattr
+#define tcsetattr mock_tcsetattr
 #define main fl_port_main
 #include "../func_loader/fl_port_nuttx.c"
 #undef main
+#undef tcsetattr
+#undef tcgetattr
 #undef system
 
 /* ============================================================================
@@ -205,6 +252,122 @@ void test_exec_cb_user_pointer_is_unused(void) {
 }
 
 /* ============================================================================
+ * nuttx_echo_cb
+ * ============================================================================ */
+static void reset_termios_mock(void) {
+    memset(&g_tio, 0, sizeof(g_tio));
+    g_tio.c_iflag = ICRNL | IXON;
+    g_tio.c_oflag = OPOST | ONLCR;
+    g_tio.c_cflag = CS8 | CREAD;
+    g_tio.c_lflag = ECHO | ICANON | ISIG;
+    g_tio.c_cc[VMIN] = 1;
+    g_tio.c_cc[VERASE] = 0x7F;
+    g_tcget_calls = 0;
+    g_tcset_calls = 0;
+    g_tcget_fail = 0;
+    g_tcset_fail = 0;
+    g_tcfail_no_errno = false;
+    g_tcget_last_fd = -1;
+    g_tcset_last_fd = -1;
+    g_tcset_last_opt = -1;
+    g_tcset_out_pos = -1;
+}
+
+/* The tests that follow in the file (main() runs with the same mock) do not
+ * reset it: a failure left switched on would make the port give up on the echo
+ * switch for the rest of the run (its context is static). */
+static void clear_termios_failures(void) {
+    g_tcget_fail = 0;
+    g_tcset_fail = 0;
+    g_tcfail_no_errno = false;
+}
+
+void test_echo_cb_off_clears_only_echo(void) {
+    reset_termios_mock();
+    const struct termios before = g_tio;
+    TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, false));
+    TEST_ASSERT_EQUAL(0, (int)(g_tio.c_lflag & ECHO));
+    /* every other bit and field is as it was */
+    TEST_ASSERT_EQUAL_HEX(before.c_lflag & ~ECHO, g_tio.c_lflag);
+    TEST_ASSERT_EQUAL_HEX(before.c_iflag, g_tio.c_iflag);
+    TEST_ASSERT_EQUAL_HEX(before.c_oflag, g_tio.c_oflag);
+    TEST_ASSERT_EQUAL_HEX(before.c_cflag, g_tio.c_cflag);
+    TEST_ASSERT_EQUAL_MEMORY(before.c_cc, g_tio.c_cc, sizeof(before.c_cc));
+}
+
+void test_echo_cb_on_sets_only_echo(void) {
+    reset_termios_mock();
+    g_tio.c_lflag &= ~ECHO;
+    const struct termios before = g_tio;
+    TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, true));
+    TEST_ASSERT(g_tio.c_lflag & ECHO);
+    TEST_ASSERT_EQUAL_HEX(before.c_lflag | ECHO, g_tio.c_lflag);
+    TEST_ASSERT_EQUAL_HEX(before.c_iflag, g_tio.c_iflag);
+    TEST_ASSERT_EQUAL_HEX(before.c_cflag, g_tio.c_cflag);
+}
+
+void test_echo_cb_off_then_on_restores_the_console(void) {
+    reset_termios_mock();
+    const struct termios before = g_tio;
+    TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, false));
+    TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, true));
+    TEST_ASSERT_EQUAL_MEMORY(&before, &g_tio, sizeof(before));
+}
+
+/* No state is kept: a console a killed fl left silent is switched on again */
+void test_echo_cb_on_heals_a_silent_console(void) {
+    reset_termios_mock();
+    g_tio.c_lflag &= ~ECHO;
+    TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, false)); /* already off: harmless */
+    TEST_ASSERT_EQUAL(0, (int)(g_tio.c_lflag & ECHO));
+    TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, true));
+    TEST_ASSERT(g_tio.c_lflag & ECHO);
+}
+
+void test_echo_cb_talks_to_stdin_with_tcsanow(void) {
+    reset_termios_mock();
+    TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, false));
+    TEST_ASSERT_EQUAL(1, g_tcget_calls);
+    TEST_ASSERT_EQUAL(1, g_tcset_calls);
+    /* read and written on the same descriptor: the console fl takes commands from */
+    TEST_ASSERT_EQUAL(STDIN_FILENO, g_tcget_last_fd);
+    TEST_ASSERT_EQUAL(STDIN_FILENO, g_tcset_last_fd);
+    TEST_ASSERT_EQUAL(TCSANOW, g_tcset_last_opt);
+}
+
+void test_echo_cb_ignores_user_pointer(void) {
+    reset_termios_mock();
+    int marker = 0;
+    TEST_ASSERT_EQUAL(0, nuttx_echo_cb(&marker, false));
+    TEST_ASSERT_EQUAL(0, (int)(g_tio.c_lflag & ECHO));
+}
+
+void test_echo_cb_getattr_failure_returns_negative_errno(void) {
+    reset_termios_mock();
+    g_tcget_fail = ENOTTY;
+    TEST_ASSERT_EQUAL(-ENOTTY, nuttx_echo_cb(NULL, false));
+    TEST_ASSERT_EQUAL(0, g_tcset_calls); /* nothing is written back */
+    TEST_ASSERT(g_tio.c_lflag & ECHO);
+    clear_termios_failures();
+}
+
+void test_echo_cb_setattr_failure_returns_negative_errno(void) {
+    reset_termios_mock();
+    g_tcset_fail = EINVAL;
+    TEST_ASSERT_EQUAL(-EINVAL, nuttx_echo_cb(NULL, false));
+    TEST_ASSERT_EQUAL(1, g_tcset_calls);
+    clear_termios_failures();
+}
+
+void test_echo_cb_failure_without_errno_falls_back_to_eio(void) {
+    reset_termios_mock();
+    g_tcfail_no_errno = true;
+    TEST_ASSERT_EQUAL(-EIO, nuttx_echo_cb(NULL, false));
+    TEST_ASSERT_EQUAL(-EIO, nuttx_echo_cb(NULL, true));
+    clear_termios_failures();
+}
+
+/* ============================================================================
  * Port wiring: main() / interactive mode
  * ============================================================================ */
 
@@ -341,6 +504,63 @@ void test_port_alloc_and_upload_use_cache_callbacks(void) {
  * Runner
  * ============================================================================ */
 
+/* The mock console records whether ECHO was ever cleared, so "echo is on at
+ * the end" cannot pass just because it never went off. */
+static bool echo_was_cleared(void) {
+    return g_tcset_calls >= 2; /* off, then on again */
+}
+
+/* An upload switches the echo off on the console main() was started on ... */
+void test_port_upload_switches_the_console_echo_off(void) {
+    reset_system_mock();
+    reset_termios_mock();
+    run_lines("fl -c upload\n");
+    /* stdin ends right after the write: the loop is left at once, so look at
+     * what the first call did, before the restore */
+    TEST_ASSERT(g_tcget_calls >= 1);
+    TEST_ASSERT(g_tcset_calls >= 1);
+    TEST_ASSERT(captured("[FLEXIT]"));
+}
+
+/* ... and leaving the loop gives the console back with the echo on */
+void test_port_exit_restores_the_echo(void) {
+    reset_system_mock();
+    reset_termios_mock();
+    run_lines("fl -c upload\nq\n");
+    TEST_ASSERT_TRUE(echo_was_cleared());
+    TEST_ASSERT(g_tio.c_lflag & ECHO);
+}
+
+void test_port_eof_restores_the_echo(void) {
+    reset_system_mock();
+    reset_termios_mock();
+    run_lines("fl -c upload\n");
+    TEST_ASSERT_TRUE(echo_was_cleared());
+    TEST_ASSERT(g_tio.c_lflag & ECHO);
+    TEST_ASSERT(captured("[FLEXIT]"));
+}
+
+/* The host takes [FLEXIT] for "the shell has the console again": the echo is
+ * on by then. The mock records how much was printed when it last set termios. */
+void test_port_echo_is_restored_before_the_exit_marker(void) {
+    reset_system_mock();
+    reset_termios_mock();
+    run_lines("fl -c upload\nq\n");
+    const char* marker = strstr(g_capture, "[FLEXIT]");
+    TEST_ASSERT_NOT_NULL(marker);
+    TEST_ASSERT(g_tcset_out_pos >= 0);
+    TEST_ASSERT(g_tcset_out_pos <= (long)(marker - g_capture));
+}
+
+void test_port_no_write_never_touches_the_console(void) {
+    reset_system_mock();
+    reset_termios_mock();
+    run_lines("fl -c ping\nfl -c info\nq\n");
+    TEST_ASSERT_EQUAL(0, g_tcset_calls);
+    TEST_ASSERT_EQUAL(0, g_tcget_calls);
+    TEST_ASSERT(captured("Echo: auto"));
+}
+
 static void run_port_tests(void) {
     TEST_SUITE_BEGIN("fl_port_nuttx - nuttx_exec_cb");
     RUN_TEST(test_exec_cb_passes_command_to_system);
@@ -349,6 +569,18 @@ static void run_port_tests(void) {
     RUN_TEST(test_exec_cb_failure_returns_negative_errno);
     RUN_TEST(test_exec_cb_failure_without_errno_falls_back_to_eio);
     RUN_TEST(test_exec_cb_user_pointer_is_unused);
+    TEST_SUITE_END();
+
+    TEST_SUITE_BEGIN("fl_port_nuttx - nuttx_echo_cb");
+    RUN_TEST(test_echo_cb_off_clears_only_echo);
+    RUN_TEST(test_echo_cb_on_sets_only_echo);
+    RUN_TEST(test_echo_cb_off_then_on_restores_the_console);
+    RUN_TEST(test_echo_cb_on_heals_a_silent_console);
+    RUN_TEST(test_echo_cb_talks_to_stdin_with_tcsanow);
+    RUN_TEST(test_echo_cb_ignores_user_pointer);
+    RUN_TEST(test_echo_cb_getattr_failure_returns_negative_errno);
+    RUN_TEST(test_echo_cb_setattr_failure_returns_negative_errno);
+    RUN_TEST(test_echo_cb_failure_without_errno_falls_back_to_eio);
     TEST_SUITE_END();
 
     TEST_SUITE_BEGIN("fl_port_nuttx - main / interactive mode");
@@ -362,6 +594,11 @@ static void run_port_tests(void) {
     RUN_TEST(test_port_unknown_command_prints_fl_error);
     RUN_TEST(test_port_exit_marker_on_eof);
     RUN_TEST(test_port_alloc_and_upload_use_cache_callbacks);
+    RUN_TEST(test_port_upload_switches_the_console_echo_off);
+    RUN_TEST(test_port_exit_restores_the_echo);
+    RUN_TEST(test_port_eof_restores_the_echo);
+    RUN_TEST(test_port_echo_is_restored_before_the_exit_marker);
+    RUN_TEST(test_port_no_write_never_touches_the_console);
     TEST_SUITE_END();
 }
 

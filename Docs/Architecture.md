@@ -592,6 +592,7 @@ irq_attach(NVIC_IRQ_DBGMONITOR, arm_dbgmonitor, NULL);
 | `FPBINJECT_LINE_SIZE` | 1024 | Command line buffer of the interactive loop |
 | `FPBINJECT_EXEC_INHERIT_PRIORITY` | y | `exec` runs the command in a task at the priority of `fl`; when off, `exec` uses `system()` (needs `SYSTEM_SYSTEM`) |
 | `FPBINJECT_EXEC_STACKSIZE` | 4096 | Stack of that exec task |
+| `FPBINJECT_ECHO_CTRL` | y | While `fwrite`, `upload` and `write` commands arrive, `fl` clears `ECHO` on its console (`tcsetattr`) so a long request line is not sent back; `fseek` and `echo` (what a host sends between two attempts of a write) leave it alone, any other command (`fclose` for a file) and the end of the `fl` loop set it again. Needs `SERIAL_TERMIOS`; if the console refuses, its echo stays as it is |
 | `FPBINJECT_ENABLE_FPB` | y on Cortex-M3/M4/M7/M33/M55 | Use the FPB. Off on other targets (patch commands return `FL_ERR_DISABLED`) |
 | `FPBINJECT_ENABLE_TRAMPOLINE` | y | Trampoline mode (`tpatch`) |
 | `FPBINJECT_ENABLE_DEBUGMON` | y | DebugMonitor mode (`dpatch`) |

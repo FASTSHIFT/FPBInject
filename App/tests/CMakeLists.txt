@@ -197,7 +197,8 @@ target_link_libraries(test_runner_no_fpb m)
 # (nuttx_exec_cb, ...) and replaces system() with a mock. Compiled the way the
 # port is built on a NuttX target with exec support: __NuttX__ and
 # CONFIG_SYSTEM_SYSTEM defined, static code buffer, FL_NO_FPB (no FPB hardware
-# is needed to exercise the port).
+# is needed to exercise the port). FL_NUTTX_ECHO_CTRL builds the console echo
+# switch; tcgetattr()/tcsetattr() are replaced by mocks.
 # ============================================================================
 
 add_executable(
@@ -205,7 +206,7 @@ add_executable(
                          ${TEST_FRAMEWORK_SOURCES} test_fl_port_nuttx.c)
 target_compile_definitions(
   test_runner_nuttx_port PRIVATE FL_NO_FPB=1 __NuttX__=1 CONFIG_SYSTEM_SYSTEM=1
-                                 FL_NUTTX_BUF_SIZE=1024)
+                                 FL_NUTTX_BUF_SIZE=1024 FL_NUTTX_ECHO_CTRL=1)
 target_link_libraries(test_runner_nuttx_port m)
 
 # Same port, task_spawn exec back-end (EXEC_INHERIT_PRIORITY) instead of
