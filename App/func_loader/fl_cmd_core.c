@@ -100,8 +100,8 @@ fl_error_t fl_cmd_info(fl_context_t* ctx, const cmd_args_t* args) {
     }
 
     fl_println("Exec: %s", ctx->exec_cb ? "enabled" : "disabled");
-    /* "auto": fl switches the echo off while writes arrive. This very command
-     * switches it back on first, so "off now" could never be seen here. */
+    /* "auto": fl disables the echo while writes arrive. This very command
+     * enables it again first, so "disabled now" could never be seen here. */
     fl_println("Echo: %s", ctx->echo_cb && !ctx->echo_failed ? "auto" : "fixed");
 
     fl_cmd_print_fpb_info(ctx);

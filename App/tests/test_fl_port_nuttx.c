@@ -274,15 +274,15 @@ static void reset_termios_mock(void) {
 }
 
 /* The tests that follow in the file (main() runs with the same mock) do not
- * reset it: a failure left switched on would make the port give up on the echo
- * switch for the rest of the run (its context is static). */
+ * reset it: a failure left in place would make the port give up on disabling
+ * the echo for the rest of the run (its context is static). */
 static void clear_termios_failures(void) {
     g_tcget_fail = 0;
     g_tcset_fail = 0;
     g_tcfail_no_errno = false;
 }
 
-void test_echo_cb_off_clears_only_echo(void) {
+void test_echo_cb_disable_clears_only_echo(void) {
     reset_termios_mock();
     const struct termios before = g_tio;
     TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, false));
@@ -295,7 +295,7 @@ void test_echo_cb_off_clears_only_echo(void) {
     TEST_ASSERT_EQUAL_MEMORY(before.c_cc, g_tio.c_cc, sizeof(before.c_cc));
 }
 
-void test_echo_cb_on_sets_only_echo(void) {
+void test_echo_cb_enable_sets_only_echo(void) {
     reset_termios_mock();
     g_tio.c_lflag &= ~ECHO;
     const struct termios before = g_tio;
@@ -306,7 +306,7 @@ void test_echo_cb_on_sets_only_echo(void) {
     TEST_ASSERT_EQUAL_HEX(before.c_cflag, g_tio.c_cflag);
 }
 
-void test_echo_cb_off_then_on_restores_the_console(void) {
+void test_echo_cb_disable_then_enable_restores_the_console(void) {
     reset_termios_mock();
     const struct termios before = g_tio;
     TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, false));
@@ -314,11 +314,11 @@ void test_echo_cb_off_then_on_restores_the_console(void) {
     TEST_ASSERT_EQUAL_MEMORY(&before, &g_tio, sizeof(before));
 }
 
-/* No state is kept: a console a killed fl left silent is switched on again */
-void test_echo_cb_on_heals_a_silent_console(void) {
+/* No state is kept: a console a killed fl left silent is enabled again */
+void test_echo_cb_enable_heals_a_silent_console(void) {
     reset_termios_mock();
     g_tio.c_lflag &= ~ECHO;
-    TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, false)); /* already off: harmless */
+    TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, false)); /* already disabled: harmless */
     TEST_ASSERT_EQUAL(0, (int)(g_tio.c_lflag & ECHO));
     TEST_ASSERT_EQUAL(0, nuttx_echo_cb(NULL, true));
     TEST_ASSERT(g_tio.c_lflag & ECHO);
@@ -510,8 +510,8 @@ static bool echo_was_cleared(void) {
     return g_tcset_calls >= 2; /* off, then on again */
 }
 
-/* An upload switches the echo off on the console main() was started on ... */
-void test_port_upload_switches_the_console_echo_off(void) {
+/* An upload disables the echo on the console main() was started on ... */
+void test_port_upload_disables_the_console_echo(void) {
     reset_system_mock();
     reset_termios_mock();
     run_lines("fl -c upload\n");
@@ -522,7 +522,7 @@ void test_port_upload_switches_the_console_echo_off(void) {
     TEST_ASSERT(captured("[FLEXIT]"));
 }
 
-/* ... and leaving the loop gives the console back with the echo on */
+/* ... and leaving the loop gives the console back with the echo enabled */
 void test_port_exit_restores_the_echo(void) {
     reset_system_mock();
     reset_termios_mock();
@@ -572,10 +572,10 @@ static void run_port_tests(void) {
     TEST_SUITE_END();
 
     TEST_SUITE_BEGIN("fl_port_nuttx - nuttx_echo_cb");
-    RUN_TEST(test_echo_cb_off_clears_only_echo);
-    RUN_TEST(test_echo_cb_on_sets_only_echo);
-    RUN_TEST(test_echo_cb_off_then_on_restores_the_console);
-    RUN_TEST(test_echo_cb_on_heals_a_silent_console);
+    RUN_TEST(test_echo_cb_disable_clears_only_echo);
+    RUN_TEST(test_echo_cb_enable_sets_only_echo);
+    RUN_TEST(test_echo_cb_disable_then_enable_restores_the_console);
+    RUN_TEST(test_echo_cb_enable_heals_a_silent_console);
     RUN_TEST(test_echo_cb_talks_to_stdin_with_tcsanow);
     RUN_TEST(test_echo_cb_ignores_user_pointer);
     RUN_TEST(test_echo_cb_getattr_failure_returns_negative_errno);
@@ -594,7 +594,7 @@ static void run_port_tests(void) {
     RUN_TEST(test_port_unknown_command_prints_fl_error);
     RUN_TEST(test_port_exit_marker_on_eof);
     RUN_TEST(test_port_alloc_and_upload_use_cache_callbacks);
-    RUN_TEST(test_port_upload_switches_the_console_echo_off);
+    RUN_TEST(test_port_upload_disables_the_console_echo);
     RUN_TEST(test_port_exit_restores_the_echo);
     RUN_TEST(test_port_eof_restores_the_echo);
     RUN_TEST(test_port_echo_is_restored_before_the_exit_marker);

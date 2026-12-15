@@ -49,18 +49,18 @@ config FPBINJECT_EXEC_STACKSIZE
 	depends on FPBINJECT_EXEC_INHERIT_PRIORITY
 
 config FPBINJECT_ECHO_CTRL
-	bool "Switch the console echo off while uploading"
+	bool "Disable the console echo while uploading"
 	default y
 	depends on SERIAL_TERMIOS
 	---help---
 		The console echoes every character it receives, so each long request
 		line of an upload crosses the serial link twice. While write commands
-		(fwrite, upload, write) arrive, fl clears ECHO on its console with
-		tcsetattr(), and sets it again when the transfer ends (fclose or any
-		other command, fseek and echo excepted) and when fl exits. It only
-		touches ECHO. Needs the termios support of the serial driver. If
-		stdin is not a terminal, or the driver refuses, the echo stays as it is:
-		the switch fails once and is not tried again.
+		(fwrite, upload, write) arrive, fl disables the echo (clears ECHO on
+		its console with tcsetattr()) and enables it again when the transfer
+		ends (fclose or any other command, fseek and echo excepted) and when
+		fl exits. It only touches ECHO. Needs the termios support of the
+		serial driver. If stdin is not a terminal, or the driver refuses, the
+		echo stays as it is: disabling it fails once and is not tried again.
 
 config FPBINJECT_ENABLE_FPB
 	bool "Enable FPB hardware"

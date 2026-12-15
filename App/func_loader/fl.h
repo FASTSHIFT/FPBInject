@@ -71,9 +71,10 @@ typedef void (*fl_invalidate_icache_cb_t)(uintptr_t start, uintptr_t end);
 typedef int (*fl_exec_cb_t)(void* user, const char* cmdline, uint32_t timeout_ms);
 
 /**
- * @brief  Switch the echo of the console the fl commands arrive on
+ * @brief  Enable or disable the echo of the console the fl commands arrive on
  * @param  user    echo_user from the context
- * @param  enable  true = echo the characters received, false = do not
+ * @param  enable  true = enable the echo (echo the characters received),
+ *                 false = disable it
  * @return 0 on success, < 0 (negative errno) when the echo could not be
  *         changed; the state is then unchanged
  * @note   Called from the fl task between two commands, only when the state
@@ -135,14 +136,14 @@ typedef struct fl_context_s {
     /* Echo callback (optional, set by port layer; NULL = echo is never touched).
      * The console echoes every character it receives, which doubles the traffic
      * of a long request line. While bulk write commands (fwrite, upload, write)
-     * keep arriving, fl switches the echo off. fseek and echo, which a host
-     * sends between two attempts of a write, leave it alone. Any other command
-     * (fclose for a file), and the end of the fl loop (fl_echo_restore), switch
-     * it on again. */
+     * keep arriving, fl disables the echo. fseek and echo, which a host sends
+     * between two attempts of a write, leave it alone. Any other command
+     * (fclose for a file), and the end of the fl loop (fl_echo_restore), enable
+     * it again. */
     fl_echo_cb_t echo_cb;
     void* echo_user;
-    bool echo_off;    /* fl switched the echo off and has not restored it */
-    bool echo_failed; /* switching it off failed once: leave the echo alone */
+    bool echo_disabled; /* fl disabled the echo and has not enabled it again */
+    bool echo_failed;   /* disabling it failed once: leave the echo alone */
 
     /* Optional port descriptor string reported by 'info' (e.g. "nuttx-board");
      * lets the host identify the target without probing. NULL = unset. */
@@ -189,7 +190,7 @@ bool fl_is_inited(fl_context_t* ctx);
 fl_error_t fl_exec_cmd(fl_context_t* ctx, int argc, const char** argv);
 
 /**
- * @brief Switch the echo back on if fl switched it off
+ * @brief Enable the echo again if fl disabled it
  * @note  A port calls this when it leaves the fl loop, so the shell that gets
  *        the console back shows what is typed. No effect without echo_cb.
  */

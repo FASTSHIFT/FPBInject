@@ -158,11 +158,11 @@ static void nuttx_invalidate_icache_cb(uintptr_t start, uintptr_t end) {
  * same call `stty -echo` makes. It does not touch the baud rate or any other
  * setting, and it does not wait for the transmit queue to drain.
  *
- * It keeps no state: switching on always sets ECHO. If a killed fl left the
- * echo off, the next fl that ends a transfer or exits sets it again.
+ * It keeps no state: enabling always sets ECHO. If a killed fl left the echo
+ * disabled, the next fl that ends a transfer or exits sets it again.
  *
  * @param user    Unused
- * @param enable  true = echo, false = no echo
+ * @param enable  true = enable the echo, false = disable it
  * @return 0 on success, negative errno when the console has no termios support
  */
 static int nuttx_echo_cb(void* user, bool enable) {
@@ -351,7 +351,7 @@ static int interactive_mode(fl_context_t* ctx, int argc_first, char** argv_first
     }
 
     /* The shell gets the console back: it must echo what is typed, even when
-     * the last command was a write that switched the echo off. */
+     * the last command was a write that disabled the echo. */
     fl_echo_restore(ctx);
 
     /* Explicit exit marker (host detects this instead of guessing the shell
