@@ -163,7 +163,7 @@ static void nuttx_invalidate_icache_cb(uintptr_t start, uintptr_t end) {
  *
  * @param user    Unused
  * @param enable  true = enable the echo, false = disable it
- * @return 0 on success, negative errno when the console has no termios support
+ * @return 0 on success, negative errno when stdin is not a terminal or the driver refuses
  */
 static int nuttx_echo_cb(void* user, bool enable) {
     (void)user;
