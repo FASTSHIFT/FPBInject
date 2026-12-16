@@ -679,6 +679,34 @@ void test_fatfs_remove_directory_with_file(void) {
     fl_file_get_fatfs_ops()->closedir(dir);
     cleanup_fatfs_test();
 }
+/* The default pool has one directory handle: a tree with sub-directories must still go */
+void test_fatfs_remove_nested_directories_with_one_dir_handle(void) {
+    setup_fatfs_test();
+    char top[200], sub[256], deep[300], f1[320], f2[320];
+    snprintf(top, sizeof(top), "/tmp/fl_fatfs_nest_%d", getpid());
+    snprintf(sub, sizeof(sub), "%s/sub", top);
+    snprintf(deep, sizeof(deep), "%s/deep", sub);
+    snprintf(f1, sizeof(f1), "%s/a.txt", top);
+    snprintf(f2, sizeof(f2), "%s/b.txt", deep);
+    TEST_ASSERT_EQUAL(0, fl_file_mkdir(&test_ctx.file_ctx, top));
+    TEST_ASSERT_EQUAL(0, fl_file_mkdir(&test_ctx.file_ctx, sub));
+    TEST_ASSERT_EQUAL(0, fl_file_mkdir(&test_ctx.file_ctx, deep));
+    TEST_ASSERT_EQUAL(0, fl_file_open(&test_ctx.file_ctx, f1, "w"));
+    fl_file_write(&test_ctx.file_ctx, "x", 1);
+    fl_file_close(&test_ctx.file_ctx);
+    TEST_ASSERT_EQUAL(0, fl_file_open(&test_ctx.file_ctx, f2, "w"));
+    fl_file_write(&test_ctx.file_ctx, "y", 1);
+    fl_file_close(&test_ctx.file_ctx);
+    TEST_ASSERT_EQUAL(0, fl_file_remove(&test_ctx.file_ctx, top));
+    TEST_ASSERT_EQUAL(-1, access(f1, F_OK));
+    TEST_ASSERT_EQUAL(-1, access(f2, F_OK));
+    TEST_ASSERT_EQUAL(-1, access(top, F_OK));
+    /* every directory handle was given back */
+    void* dir = fl_file_get_fatfs_ops()->opendir("/tmp");
+    TEST_ASSERT_NOT_NULL(dir);
+    fl_file_get_fatfs_ops()->closedir(dir);
+    cleanup_fatfs_test();
+}
 /* ============================================================================
  * Test Runner
  * ============================================================================ */
@@ -751,5 +779,6 @@ void run_fatfs_tests(void) {
     TEST_SUITE_BEGIN("func_loader_file_fatfs - Directory Removal");
     RUN_TEST(test_fatfs_rmdir_op);
     RUN_TEST(test_fatfs_remove_directory_with_file);
+    RUN_TEST(test_fatfs_remove_nested_directories_with_one_dir_handle);
     TEST_SUITE_END();
 }

@@ -236,56 +236,76 @@ int fl_file_list(fl_file_ctx_t* file_ctx, const char* path, fl_dirent_t* entries
 }
 
 /**
+ * @brief Find the first entry of a directory, skipping "." and ".."
+ * @return 1 when an entry was found, 0 when the directory is empty, -1 on error
+ *
+ * The directory is closed again before returning, so only one directory handle is open at a
+ * time. A back-end with a single handle (the FatFS default) can then remove nested directories.
+ */
+static int fl_file_first_entry(fl_file_ctx_t* file_ctx, const char* path, fl_dirent_t* entry) {
+    void* dirp = file_ctx->fs->opendir(path);
+    if (!dirp) {
+        return -1;
+    }
+    int found = 0;
+    while (file_ctx->fs->readdir(dirp, entry) == 0) {
+        if (strcmp(entry->name, ".") == 0 || strcmp(entry->name, "..") == 0) {
+            continue;
+        }
+        found = 1;
+        break;
+    }
+    if (file_ctx->fs->closedir(dirp) < 0) {
+        return -1;
+    }
+    return found;
+}
+/**
  * @brief Internal recursive remove implementation
  * @param file_ctx File context
  * @param path Path buffer (will be modified in place, must be FL_FILE_PATH_MAX size)
  * @param st Stat buffer (reused across calls)
  * @return 0 on success, -1 on error
+ *
+ * Removes the first entry, then looks again, instead of walking the directory while entries
+ * disappear from it: not every file system keeps the position of an open directory valid when
+ * an entry is removed.
  */
 static int fl_file_remove_recursive(fl_file_ctx_t* file_ctx, char* path, fl_file_stat_t* st) {
     if (file_ctx->fs->stat(path, st) != 0) {
         return -1;
     }
-
     if (st->type != FL_FILE_TYPE_DIR) {
         return file_ctx->fs->unlink(path);
     }
-
-    void* dirp = file_ctx->fs->opendir(path);
-    if (!dirp) {
-        return -1;
-    }
-
     size_t len = strlen(path);
     if (len > 0 && path[len - 1] == '/') {
         path[--len] = '\0';
     }
-
     fl_dirent_t entry;
-    int ret = 0;
-
-    while (file_ctx->fs->readdir(dirp, &entry) == 0) {
-        if (strcmp(entry.name, ".") == 0 || strcmp(entry.name, "..") == 0) {
-            continue;
+    char last[sizeof(entry.name)] = "";
+    for (;;) {
+        int found = fl_file_first_entry(file_ctx, path, &entry);
+        if (found < 0) {
+            return -1;
         }
-
+        if (found == 0) {
+            break;
+        }
+        /* The entry was removed in the previous round: if it is still there, stop */
+        if (strcmp(entry.name, last) == 0) {
+            return -1;
+        }
+        snprintf(last, sizeof(last), "%s", entry.name);
         snprintf(&path[len], FL_FILE_PATH_MAX - len, "/%s", entry.name);
-        ret = fl_file_remove_recursive(file_ctx, path, st);
+        int ret = fl_file_remove_recursive(file_ctx, path, st);
+        path[len] = '\0';
         if (ret < 0) {
-            file_ctx->fs->closedir(dirp);
             return ret;
         }
     }
-
-    ret = file_ctx->fs->closedir(dirp);
-    if (ret >= 0) {
-        path[len] = '\0';
-        ret = file_ctx->fs->rmdir(path);
-    }
-
-    return ret;
+    return file_ctx->fs->rmdir(path);
 }
-
 int fl_file_remove(fl_file_ctx_t* file_ctx, const char* path) {
     if (!file_ctx || !file_ctx->fs || !path) {
         return -1;
