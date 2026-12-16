@@ -373,6 +373,15 @@ module.exports = function (w) {
       assertEqual(body.upload_chunk_size, 128);
     });
 
+    it('a default used for a blank number is not divided by the UI multiplier', async () => {
+      useSchema();
+      newTerm();
+      fillForm();
+      el('serialTxFragmentDelay').value = '';
+      const body = await save(true);
+      // the default is 0.005 s on the server; 5 ms in the UI would give 0.000005
+      assertEqual(body.serial_tx_fragment_delay, 0.005);
+    });
     it('switches language and theme when the form differs from storage', async () => {
       useSchema({
         schema: [
@@ -1007,6 +1016,33 @@ module.exports = function (w) {
       assertContains(outText(term), 'Configuration saved');
     });
 
+    it('saveConfigValues keeps zero and does not scale a default', async () => {
+      useSchema();
+      newTerm();
+      await w.loadConfigSchema();
+      setFetchResponse('/api/config', { success: true });
+      el('serialTxFragmentDelay').value = '0';
+      await w.saveConfigValues(true);
+      assertEqual(
+        JSON.parse(postsTo('/api/config')[0].options.body)
+          .serial_tx_fragment_delay,
+        0,
+      );
+      el('serialTxFragmentDelay').value = 'abc';
+      await w.saveConfigValues(true);
+      assertEqual(
+        JSON.parse(postsTo('/api/config')[1].options.body)
+          .serial_tx_fragment_delay,
+        0.005,
+      );
+      el('serialTxFragmentDelay').value = '10';
+      await w.saveConfigValues(true);
+      assertEqual(
+        JSON.parse(postsTo('/api/config')[2].options.body)
+          .serial_tx_fragment_delay,
+        0.01,
+      );
+    });
     it('saveConfigValues is silent on success when asked to be', async () => {
       useSchema();
       const term = newTerm();

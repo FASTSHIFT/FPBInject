@@ -414,9 +414,13 @@ async function saveConfigValues(silent = false) {
     if (item.config_type === 'boolean') {
       config[item.key] = el.checked;
     } else if (item.config_type === 'number') {
-      let value = parseFloat(el.value) || item.default;
-      // Reverse UI multiplier
-      if (item.ui_multiplier !== 1) {
+      let value = parseFloat(el.value);
+      if (isNaN(value)) {
+        // Use the default only if the value is NaN (not for 0). It is in
+        // server units already, so the UI multiplier does not apply to it.
+        value = item.default;
+      } else if (item.ui_multiplier !== 1) {
+        // Reverse UI multiplier
         value = value / item.ui_multiplier;
       }
       config[item.key] = value;
