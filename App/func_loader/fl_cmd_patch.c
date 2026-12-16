@@ -183,6 +183,7 @@ fl_error_t fl_cmd_tpatch(fl_context_t* ctx, const cmd_args_t* args) {
 #else
     (void)ctx;
     fl_response(false, "Trampoline disabled (FPB_NO_TRAMPOLINE)");
+    return FL_ERR_DISABLED;
 #endif
     return FL_OK;
 }
@@ -232,6 +233,7 @@ fl_error_t fl_cmd_dpatch(fl_context_t* ctx, const cmd_args_t* args) {
 #else
     (void)ctx;
     fl_response(false, "DebugMonitor disabled (FPB_NO_DEBUGMON)");
+    return FL_ERR_DISABLED;
 #endif
     return FL_OK;
 }

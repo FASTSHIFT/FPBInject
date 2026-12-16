@@ -193,6 +193,17 @@ target_compile_definitions(test_runner_no_fpb PRIVATE FL_NO_FPB=1)
 target_link_libraries(test_runner_no_fpb m)
 
 # ============================================================================
+# Trampoline and DebugMonitor patch modes compiled out (FPB_NO_TRAMPOLINE,
+# FPB_NO_DEBUGMON): tpatch and dpatch must return FL_ERR_DISABLED
+# ============================================================================
+add_executable(
+  test_runner_no_patch_modes ${SUT_SOURCES_COMMON} ${MOCK_SOURCES}
+                             ${TEST_FRAMEWORK_SOURCES} test_no_patch_modes.c)
+target_compile_definitions(test_runner_no_patch_modes
+                           PRIVATE FPB_NO_TRAMPOLINE=1 FPB_NO_DEBUGMON=1)
+target_link_libraries(test_runner_no_patch_modes m)
+
+# ============================================================================
 # NuttX porting layer (fl_port_nuttx.c) test executable
 #
 # test_fl_port_nuttx.c #includes the port source to reach its static functions
@@ -294,6 +305,10 @@ add_custom_target(
   COMMAND ${CMAKE_COMMAND} -E echo "=== Running FL_NO_FPB tests ==="
   COMMAND ./test_runner_no_fpb
   COMMAND ${CMAKE_COMMAND} -E echo ""
+  COMMAND ${CMAKE_COMMAND} -E echo
+          "=== Running compiled-out patch mode tests ==="
+  COMMAND ./test_runner_no_patch_modes
+  COMMAND ${CMAKE_COMMAND} -E echo ""
   COMMAND ${CMAKE_COMMAND} -E echo "=== Running NuttX port tests ==="
   COMMAND ./test_runner_nuttx_port
   COMMAND ${CMAKE_COMMAND} -E echo ""
@@ -305,6 +320,7 @@ add_custom_target(
           test_runner_fatfs
           test_runner_nuttx_compat
           test_runner_no_fpb
+          test_runner_no_patch_modes
           test_runner_nuttx_port
           test_runner_nuttx_port_spawn
   WORKING_DIRECTORY ${CMAKE_BINARY_DIR}
