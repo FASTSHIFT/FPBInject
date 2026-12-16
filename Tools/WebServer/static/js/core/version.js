@@ -6,8 +6,8 @@
 const FPBINJECT_VERSION = {
   major: 1,
   minor: 6,
-  patch: 13,
-  string: 'v1.6.13',
+  patch: 14,
+  string: 'v1.6.14',
 };
 
 window.FPBINJECT_VERSION = FPBINJECT_VERSION;
