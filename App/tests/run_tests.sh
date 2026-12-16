@@ -8,16 +8,16 @@
 #   ./run_tests.sh              - Build and run tests
 #   ./run_tests.sh coverage     - Build, run, and generate coverage report
 #   ./run_tests.sh clean        - Clean build artifacts
-#   ./run_tests.sh --threshold <N> - Set coverage threshold (default: 85%)
+#   ./run_tests.sh --threshold <N> - Set coverage threshold (default: 95%)
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BUILD_DIR="${SCRIPT_DIR}/build"
 
-# Coverage threshold (default 80%)
-LINE_THRESHOLD=80
-FUNC_THRESHOLD=80
+# Coverage threshold (default 95%)
+LINE_THRESHOLD=95
+FUNC_THRESHOLD=95
 
 # Colors for output
 RED='\033[0;31m'
@@ -285,7 +285,7 @@ while [[ $# -gt 0 ]]; do
             echo "  clean      Clean build artifacts"
             echo ""
             echo "Options:"
-            echo "  --threshold <N>       Set both coverage thresholds (default: 85%)"
+            echo "  --threshold <N>       Set both coverage thresholds (default: 95%)"
             echo "  --line-threshold <N>  Set line coverage threshold"
             echo "  --func-threshold <N>  Set function coverage threshold"
             echo "  --ci                  CI mode (stricter output)"

@@ -12,9 +12,9 @@
 # Mirrors the CI jobs (job "lower" and "upper" run in parallel):
 #   commit-lint  Change-Id trailers, Conventional Commits subjects, file lines
 #   lower        cmake-format, Kconfig lint, clang-format, build_test.sh,
-#                firmware unit tests with 80% coverage
-#   upper        WebServer format + lint, backend tests (85% coverage),
-#                frontend tests (80% coverage)
+#                firmware unit tests with 95% coverage
+#   upper        WebServer format + lint, backend tests (90% coverage),
+#                frontend tests (92% coverage)
 #
 # Like CI, nothing runs for a push that touches none of Source/ App/ Tools/
 # cmake/ CMakeLists.txt .github/workflows/ci.yml. Deleting a ref and pushing
@@ -121,16 +121,16 @@ c_cformat() {
     Tools/code_format.sh --check && git diff --quiet
 }
 c_fwtests() {
-    (cd App/tests && ./run_tests.sh coverage --threshold 80)
+    (cd App/tests && ./run_tests.sh coverage --threshold 95)
 }
 c_webformat() {
     (cd Tools/WebServer && ./format.sh --check --lint) && git diff --quiet
 }
 c_backend() {
-    (cd Tools/WebServer && PYTHONPATH="$PYPATH" python3 tests/run_tests.py --coverage --target 85)
+    (cd Tools/WebServer && PYTHONPATH="$PYPATH" python3 tests/run_tests.py --coverage --target 90)
 }
 c_frontend() {
-    (cd Tools/WebServer && node tests/test_frontend.js --coverage --ci --threshold 80)
+    (cd Tools/WebServer && node tests/test_frontend.js --coverage --ci --threshold 92)
 }
 c_node_modules() {
     # Reuse the checkout's node_modules when package.json is the same,
@@ -148,16 +148,16 @@ group_lower() {
     step lower "Kconfig lint" c_kconfig || return 1
     need lower "C/C++ format" clang-format && { step lower "C/C++ format" c_cformat || return 1; }
     need lower "build test" cmake gcc && { step lower "Build test (all configurations)" Tools/build_test.sh || return 1; }
-    need lower "firmware tests" lcov bc cmake gcc && { step lower "Firmware unit tests (coverage 80%)" c_fwtests || return 1; }
+    need lower "firmware tests" lcov bc cmake gcc && { step lower "Firmware unit tests (coverage 95%)" c_fwtests || return 1; }
     return 0
 }
 
 group_upper() {
     need upper "WebServer format" black flake8 && { step upper "WebServer format + lint" c_webformat || return 1; }
-    step upper "Backend tests (coverage 85%)" c_backend || return 1
+    step upper "Backend tests (coverage 90%)" c_backend || return 1
     if need upper "frontend tests" node npm; then
         step upper "Install Node.js dependencies" c_node_modules || return 1
-        step upper "Frontend tests (coverage 80%)" c_frontend || return 1
+        step upper "Frontend tests (coverage 92%)" c_frontend || return 1
     fi
     return 0
 }

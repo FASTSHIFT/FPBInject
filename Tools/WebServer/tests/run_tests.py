@@ -24,7 +24,7 @@ sys.path.insert(0, PARENT_DIR)
 sys.path.insert(0, SCRIPT_DIR)
 
 # Default coverage target
-DEFAULT_COVERAGE_TARGET = 85
+DEFAULT_COVERAGE_TARGET = 90
 
 
 def run_scan_chinese():

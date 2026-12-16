@@ -39,11 +39,11 @@ git diff --quiet || echo "需要提交格式化修改"
 - Python: 使用 `black` 格式化，`flake8` lint
 - JavaScript/HTML/CSS: 使用 `prettier` 格式化
 
-### 2. 后端 Python 测试（覆盖率目标 ≥85%）
+### 2. 后端 Python 测试（覆盖率目标 ≥90%）
 
 ```bash
 # CI 标准命令（含覆盖率 + HTML 报告）
-python3 tests/run_tests.py --coverage --html --target 85
+python3 tests/run_tests.py --coverage --html --target 90
 
 # 快速运行所有测试（无覆盖率）
 python3 -m pytest tests/ -v --tb=short
@@ -62,19 +62,19 @@ python3 -m pytest --cov=. --cov-report=term-missing --tb=no -q 2>&1 | grep -E "[
 ```
 
 **覆盖率说明**：
-- CI 目标：≥85%（`--target 85`）
+- CI 目标：≥90%（`--target 90`）
 - 建议本地保持 ≥86%，因为 CI 环境可能跳过部分测试
 - `tests/run_tests.py` 会排除 `tests/`、`static/`、`templates/` 目录
 - 覆盖率报告输出到 `tests/htmlcov/`
 
-### 3. 前端 JavaScript 测试（覆盖率目标 ≥80%）
+### 3. 前端 JavaScript 测试（覆盖率目标 ≥92%）
 
 ```bash
 # 安装依赖
 npm install
 
 # CI 标准命令
-node tests/test_frontend.js --coverage --ci --threshold 80
+node tests/test_frontend.js --coverage --ci --threshold 92
 ```
 
 ### 4. 完整 CI 本地模拟
@@ -86,10 +86,10 @@ cd FPBInject/Tools/WebServer
 ./format.sh --check --lint
 
 # Step 2: 后端测试
-python3 tests/run_tests.py --coverage --html --target 85
+python3 tests/run_tests.py --coverage --html --target 90
 
 # Step 3: 前端测试
-npm install && node tests/test_frontend.js --coverage --ci --threshold 80
+npm install && node tests/test_frontend.js --coverage --ci --threshold 92
 ```
 
 ---
@@ -103,11 +103,11 @@ cd FPBInject
 Tools/build_test.sh
 ```
 
-### 2. 固件单元测试（覆盖率目标 ≥80%）
+### 2. 固件单元测试（覆盖率目标 ≥95%）
 
 ```bash
 cd FPBInject/App/tests
-./run_tests.sh coverage --threshold 80
+./run_tests.sh coverage --threshold 95
 ```
 
 ### 3. 代码格式检查

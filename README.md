@@ -309,7 +309,7 @@ This points `core.hooksPath` at the tracked `Tools/hooks/` directory, which:
 - **`pre-push`** — runs the CI checks on the commit being pushed (checked out
   into a temporary worktree, so uncommitted edits and the checked-out branch do
   not matter): commit-lint, format/lint, the multi-config build test, firmware
-  unit tests (80% coverage), WebServer backend (85%) and frontend (80%) tests.
+  unit tests (95% coverage), WebServer backend (90%) and frontend (92%) tests.
   The firmware and WebServer groups run in parallel. It skips deletes, tags and
   pushes that touch nothing CI watches, and skips the `Change-Id` check for
   Gerrit pushes (`refs/for/*`). Full logs of a failed run are kept under

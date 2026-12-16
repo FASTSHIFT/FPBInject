@@ -139,8 +139,8 @@ jobs:
           echo "🧪 Running firmware unit tests..."
           sudo apt-get install -y lcov bc
           chmod +x run_tests.sh
-          ./run_tests.sh coverage --threshold 80
-          echo "✅ Firmware unit tests passed with 80%+ coverage!"
+          ./run_tests.sh coverage --threshold 95
+          echo "✅ Firmware unit tests passed with 95%+ coverage!"
 
       - name: Upload firmware coverage report
         uses: actions/upload-artifact@v4
@@ -211,7 +211,7 @@ jobs:
         working-directory: Tools/WebServer
         run: |
           echo "🧪 Running backend Python tests..."
-          python tests/run_tests.py --coverage --html --target 85
+          python tests/run_tests.py --coverage --html --target 90
           echo "✅ Backend tests passed!"
 
       - name: Install Node.js dependencies
@@ -225,7 +225,7 @@ jobs:
         working-directory: Tools/WebServer
         run: |
           echo "🧪 Running frontend JavaScript tests with coverage..."
-          node tests/test_frontend.js --coverage --ci --threshold 80
+          node tests/test_frontend.js --coverage --ci --threshold 92
           echo "✅ Frontend tests passed!"
 
       - name: Upload coverage report

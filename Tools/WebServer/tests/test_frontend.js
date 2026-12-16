@@ -28,8 +28,8 @@ const isCI =
   process.env.CI === 'true' ||
   process.env.GITHUB_ACTIONS === 'true';
 
-// Parse --threshold parameter (default: 80%)
-let coverageThreshold = 80;
+// Parse --threshold parameter (default: 92%)
+let coverageThreshold = 92;
 const thresholdIdx = args.indexOf('--threshold');
 if (thresholdIdx !== -1 && args[thresholdIdx + 1]) {
   const parsed = parseInt(args[thresholdIdx + 1], 10);

@@ -305,7 +305,7 @@ Tools/hooks/install.sh
 
 - **`pre-push`** —— 对即将推送的提交跑 CI 同款检查（检出到临时 worktree，
   所以未提交的修改和当前所在分支都不影响）：commit-lint、格式/lint、多配置
-  编译测试、固件单元测试（覆盖率 80%）、WebServer 后端（85%）与前端（80%）测试。
+  编译测试、固件单元测试（覆盖率 95%）、WebServer 后端（90%）与前端（92%）测试。
   固件与 WebServer 两组并行运行。删除引用、推 tag、以及没改动 CI 关注路径的
   推送会跳过；推 Gerrit（`refs/for/*`）时跳过 `Change-Id` 检查。失败时完整日志
   保留在 `/tmp/fpb-prepush.*/logs`。
