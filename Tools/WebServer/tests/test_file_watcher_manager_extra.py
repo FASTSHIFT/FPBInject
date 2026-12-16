@@ -221,10 +221,10 @@ class TestAutoInjectProgress(AutoInjectCase):
         fwm._trigger_auto_inject(self.src)
         # first call: no elapsed time yet -> speed 0, eta 0
         self.assertEqual(seen[0], (60 + 25.0 * 0.35, 0.0, 0.0))
-        # second call: 200 bytes since the start, 2 s elapsed, 200 bytes left
-        self.assertEqual(seen[1], (60 + 50.0 * 0.35, 100.0, 2.0))
-        # third call: interval < 0.1 s -> average since start (300 B / 2.05 s)
-        speed = round(300 / 2.05, 1)
+        # second call: 100 bytes after the first report, 2 s later, 200 bytes left
+        self.assertEqual(seen[1], (60 + 50.0 * 0.35, 50.0, 4.0))
+        # third call: interval < 0.1 s -> average since the first report (200 B / 2.05 s)
+        speed = round(200 / 2.05, 1)
         eta = round(100 / speed, 1)
         self.assertEqual(seen[2], (60 + 75.0 * 0.35, speed, eta))
         self.assertEqual(self.device().auto_inject_status, "success")
@@ -260,7 +260,8 @@ class TestAutoInjectProgress(AutoInjectCase):
 
         self.fpb.inject_multi.side_effect = inject_multi
         fwm._trigger_auto_inject(self.src)
-        self.assertEqual(seen[0][1:], (2.5, 158.0))
+        # 4 bytes in 2 s; 395 bytes are left
+        self.assertEqual(seen[0][1:], (2.0, 197.5))
 
     def _snapshot(self):
         d = self.device()

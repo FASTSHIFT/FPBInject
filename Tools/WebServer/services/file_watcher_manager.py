@@ -318,6 +318,7 @@ def _trigger_auto_inject(file_path):
                 "start_time": 0.0,
                 "last_time": 0.0,
                 "last_bytes": 0,
+                "start_bytes": 0,
             }
 
             def _progress_callback(uploaded, total):
@@ -327,9 +328,11 @@ def _trigger_auto_inject(file_path):
 
                 now = time.time()
                 if _upload_state["start_time"] == 0:
+                    # Speed counts what is sent after this first report
                     _upload_state["start_time"] = now
                     _upload_state["last_time"] = now
-                    _upload_state["last_bytes"] = 0
+                    _upload_state["last_bytes"] = uploaded
+                    _upload_state["start_bytes"] = uploaded
 
                 elapsed = now - _upload_state["start_time"]
                 interval = now - _upload_state["last_time"]
@@ -339,7 +342,11 @@ def _trigger_auto_inject(file_path):
                     _upload_state["last_time"] = now
                     _upload_state["last_bytes"] = uploaded
                 else:
-                    speed = uploaded / elapsed if elapsed > 0 else 0
+                    speed = (
+                        (uploaded - _upload_state["start_bytes"]) / elapsed
+                        if elapsed > 0
+                        else 0
+                    )
 
                 remaining = total - uploaded
                 eta = remaining / speed if speed > 0 else 0
@@ -369,6 +376,7 @@ def _trigger_auto_inject(file_path):
                     _upload_state["start_time"] = 0.0
                     _upload_state["last_time"] = 0.0
                     _upload_state["last_bytes"] = 0
+                    _upload_state["start_bytes"] = 0
 
                 device.auto_inject_last_update = time.time()
 
