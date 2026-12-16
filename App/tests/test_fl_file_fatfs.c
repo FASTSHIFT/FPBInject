@@ -556,6 +556,130 @@ void test_fatfs_read_large(void) {
 }
 
 /* ============================================================================
+ * Backend Edge Case Tests (operations called directly)
+ * ============================================================================ */
+void test_fatfs_open_rw_mode(void) {
+    setup_fatfs_test();
+    char buf[8] = {0};
+    TEST_ASSERT_EQUAL(0, fl_file_open(&test_ctx.file_ctx, test_file_path, "rw"));
+    TEST_ASSERT_EQUAL(3, fl_file_write(&test_ctx.file_ctx, "abc", 3));
+    TEST_ASSERT_EQUAL(0, fl_file_seek(&test_ctx.file_ctx, 0, FL_SEEK_SET));
+    TEST_ASSERT_EQUAL(3, fl_file_read(&test_ctx.file_ctx, buf, sizeof(buf)));
+    TEST_ASSERT_STR_EQUAL("abc", buf);
+    fl_file_close(&test_ctx.file_ctx);
+    cleanup_fatfs_test();
+}
+void test_fatfs_open_pool_exhausted(void) {
+    setup_fatfs_test();
+    const fl_fs_ops_t* ops = fl_file_get_fatfs_ops();
+    TEST_ASSERT_EQUAL(0, fl_file_open(&test_ctx.file_ctx, test_file_path, "w"));
+    /* The only file slot is taken: FatFS is not even asked */
+    TEST_ASSERT_NULL(ops->open("/tmp/fl_fatfs_second.txt", FL_O_WRONLY | FL_O_CREAT | FL_O_TRUNC, 0644));
+    TEST_ASSERT_EQUAL(1, mock_fatfs_get_open_count());
+    /* Closing hands the slot back */
+    TEST_ASSERT_EQUAL(0, fl_file_close(&test_ctx.file_ctx));
+    void* fp = ops->open(test_file_path, FL_O_RDONLY, 0);
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL(0, ops->close(fp));
+    cleanup_fatfs_test();
+}
+void test_fatfs_opendir_pool_exhausted(void) {
+    setup_fatfs_test();
+    const fl_fs_ops_t* ops = fl_file_get_fatfs_ops();
+    void* dir1 = ops->opendir("/tmp");
+    TEST_ASSERT_NOT_NULL(dir1);
+    TEST_ASSERT_NULL(ops->opendir("/tmp"));
+    TEST_ASSERT_EQUAL(0, ops->closedir(dir1));
+    void* dir2 = ops->opendir("/tmp");
+    TEST_ASSERT_NOT_NULL(dir2);
+    TEST_ASSERT_EQUAL(0, ops->closedir(dir2));
+    cleanup_fatfs_test();
+}
+void test_fatfs_opendir_failure_releases_slot(void) {
+    setup_fatfs_test();
+    const fl_fs_ops_t* ops = fl_file_get_fatfs_ops();
+    TEST_ASSERT_NULL(ops->opendir("/nonexistent/dir"));
+    void* dir = ops->opendir("/tmp"); /* the slot was not leaked by the failure */
+    TEST_ASSERT_NOT_NULL(dir);
+    TEST_ASSERT_EQUAL(0, ops->closedir(dir));
+    cleanup_fatfs_test();
+}
+void test_fatfs_null_handle(void) {
+    const fl_fs_ops_t* ops = fl_file_get_fatfs_ops();
+    char buf[4];
+    fl_dirent_t entry;
+    TEST_ASSERT_EQUAL(-1, ops->close(NULL));
+    TEST_ASSERT_EQUAL(-1, ops->read(NULL, buf, sizeof(buf)));
+    TEST_ASSERT_EQUAL(-1, ops->write(NULL, "abc", 3));
+    TEST_ASSERT_EQUAL(-1, ops->lseek(NULL, 0, FL_SEEK_SET));
+    TEST_ASSERT_EQUAL(-1, ops->fsync(NULL));
+    TEST_ASSERT_EQUAL(-1, ops->readdir(NULL, &entry));
+    TEST_ASSERT_EQUAL(-1, ops->closedir(NULL));
+}
+void test_fatfs_readdir_null_entry(void) {
+    setup_fatfs_test();
+    const fl_fs_ops_t* ops = fl_file_get_fatfs_ops();
+    void* dir = ops->opendir("/tmp");
+    TEST_ASSERT_NOT_NULL(dir);
+    TEST_ASSERT_EQUAL(-1, ops->readdir(dir, NULL));
+    TEST_ASSERT_EQUAL(0, ops->closedir(dir));
+    cleanup_fatfs_test();
+}
+void test_fatfs_seek_unknown_whence(void) {
+    setup_fatfs_test();
+    const fl_fs_ops_t* ops = fl_file_get_fatfs_ops();
+    void* fp = ops->open(test_file_path, FL_O_WRONLY | FL_O_CREAT | FL_O_TRUNC, 0644);
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL(-1, ops->lseek(fp, 0, 99));
+    ops->close(fp);
+    cleanup_fatfs_test();
+}
+void test_fatfs_seek_fail_mock(void) {
+    setup_fatfs_test();
+    TEST_ASSERT_EQUAL(0, fl_file_open(&test_ctx.file_ctx, test_file_path, "w"));
+    TEST_ASSERT_EQUAL(4, fl_file_write(&test_ctx.file_ctx, "abcd", 4));
+    mock_fatfs_set_fail_lseek(1);
+    TEST_ASSERT_EQUAL(-1, fl_file_seek(&test_ctx.file_ctx, 1, FL_SEEK_SET));
+    TEST_ASSERT_EQUAL(4, test_ctx.file_ctx.offset); /* untouched */
+    mock_fatfs_set_fail_lseek(0);
+    TEST_ASSERT_EQUAL(1, fl_file_seek(&test_ctx.file_ctx, 1, FL_SEEK_SET));
+    fl_file_close(&test_ctx.file_ctx);
+    cleanup_fatfs_test();
+}
+/* ============================================================================
+ * Directory Removal Tests
+ * ============================================================================ */
+void test_fatfs_rmdir_op(void) {
+    setup_fatfs_test();
+    const fl_fs_ops_t* ops = fl_file_get_fatfs_ops();
+    char dir_path[256];
+    snprintf(dir_path, sizeof(dir_path), "/tmp/fl_fatfs_rmdir_%d", getpid());
+    TEST_ASSERT_EQUAL(0, ops->mkdir(dir_path, 0755));
+    TEST_ASSERT_EQUAL(0, ops->rmdir(dir_path));
+    TEST_ASSERT_EQUAL(-1, access(dir_path, F_OK));
+    TEST_ASSERT_EQUAL(-1, ops->rmdir(dir_path)); /* already gone */
+    cleanup_fatfs_test();
+}
+void test_fatfs_remove_directory_with_file(void) {
+    setup_fatfs_test();
+    char dir_path[256];
+    char file_path[300];
+    snprintf(dir_path, sizeof(dir_path), "/tmp/fl_fatfs_tree_%d", getpid());
+    snprintf(file_path, sizeof(file_path), "%s/f.txt", dir_path);
+    TEST_ASSERT_EQUAL(0, fl_file_mkdir(&test_ctx.file_ctx, dir_path));
+    TEST_ASSERT_EQUAL(0, fl_file_open(&test_ctx.file_ctx, file_path, "w"));
+    fl_file_write(&test_ctx.file_ctx, "x", 1);
+    fl_file_close(&test_ctx.file_ctx);
+    TEST_ASSERT_EQUAL(0, fl_file_remove(&test_ctx.file_ctx, dir_path));
+    TEST_ASSERT_EQUAL(-1, access(file_path, F_OK));
+    TEST_ASSERT_EQUAL(-1, access(dir_path, F_OK));
+    /* The directory handle was given back: the single dir slot is free again */
+    void* dir = fl_file_get_fatfs_ops()->opendir("/tmp");
+    TEST_ASSERT_NOT_NULL(dir);
+    fl_file_get_fatfs_ops()->closedir(dir);
+    cleanup_fatfs_test();
+}
+/* ============================================================================
  * Test Runner
  * ============================================================================ */
 
@@ -613,5 +737,19 @@ void run_fatfs_tests(void) {
 
     TEST_SUITE_BEGIN("func_loader_file_fatfs - Rename");
     RUN_TEST(test_fatfs_rename);
+    TEST_SUITE_END();
+    TEST_SUITE_BEGIN("func_loader_file_fatfs - Backend Edge Cases");
+    RUN_TEST(test_fatfs_open_rw_mode);
+    RUN_TEST(test_fatfs_open_pool_exhausted);
+    RUN_TEST(test_fatfs_opendir_pool_exhausted);
+    RUN_TEST(test_fatfs_opendir_failure_releases_slot);
+    RUN_TEST(test_fatfs_null_handle);
+    RUN_TEST(test_fatfs_readdir_null_entry);
+    RUN_TEST(test_fatfs_seek_unknown_whence);
+    RUN_TEST(test_fatfs_seek_fail_mock);
+    TEST_SUITE_END();
+    TEST_SUITE_BEGIN("func_loader_file_fatfs - Directory Removal");
+    RUN_TEST(test_fatfs_rmdir_op);
+    RUN_TEST(test_fatfs_remove_directory_with_file);
     TEST_SUITE_END();
 }

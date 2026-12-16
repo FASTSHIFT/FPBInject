@@ -593,6 +593,23 @@ void test_fpb_remap_table_all_slots_v2(void) {
 }
 
 /* ============================================================================
+ * Comparator count limits and uninitialized use
+ * ============================================================================ */
+void test_fpb_init_clamps_comparator_count(void) {
+    fpb_deinit();
+    fpb_mock_configure(10, 0); /* more code comparators than the driver tracks */
+    TEST_ASSERT_EQUAL(FPB_OK, fpb_init());
+    TEST_ASSERT_EQUAL(FPB_MAX_CODE_COMP, fpb_get_state()->num_code_comp);
+    TEST_ASSERT_EQUAL(FPB_OK, fpb_set_patch(FPB_MAX_CODE_COMP - 1, 0x08001000, 0x20000100));
+    TEST_ASSERT_EQUAL(FPB_ERR_INVALID_COMP, fpb_set_patch(FPB_MAX_CODE_COMP, 0x08001000, 0x20000100));
+    fpb_deinit();
+    fpb_mock_configure(6, 2);
+}
+void test_fpb_clear_patch_not_initialized(void) {
+    setup_fpb();
+    TEST_ASSERT_EQUAL(FPB_ERR_NOT_INIT, fpb_clear_patch(0));
+}
+/* ============================================================================
  * Test Runner
  * ============================================================================ */
 
@@ -657,6 +674,10 @@ void run_fpb_tests(void) {
     RUN_TEST(test_fpb_get_info_comp_raw);
     TEST_SUITE_END();
 
+    TEST_SUITE_BEGIN("fpb_inject - Limits");
+    RUN_TEST(test_fpb_init_clamps_comparator_count);
+    RUN_TEST(test_fpb_clear_patch_not_initialized);
+    TEST_SUITE_END();
     TEST_SUITE_BEGIN("fpb_inject - Remap Table Index (Bug Regression)");
     RUN_TEST(test_fpb_remap_table_slot0_index);
     RUN_TEST(test_fpb_remap_table_slot1_index);

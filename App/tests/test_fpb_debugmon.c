@@ -46,6 +46,13 @@ static void test_debugmon_init_no_fpb(void) {
     fpb_mock_reset();
 }
 
+static void test_debugmon_init_clamps_comparator_count(void) {
+    fpb_mock_configure(10, 0); /* more comparators than the driver can redirect */
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_init());
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_set_redirect(FPB_DEBUGMON_MAX_REDIRECTS - 1, 0x08001000, 0x08002001));
+    TEST_ASSERT_EQUAL(-1, fpb_debugmon_set_redirect(FPB_DEBUGMON_MAX_REDIRECTS, 0x08001000, 0x08002001));
+    teardown_debugmon();
+}
 static void test_debugmon_init_enables_monitor(void) {
     setup_debugmon();
 
@@ -333,6 +340,7 @@ void run_fpb_debugmon_tests(void) {
     TEST_SUITE_BEGIN("fpb_debugmon - Initialization");
     RUN_TEST(test_debugmon_init_success);
     RUN_TEST(test_debugmon_init_no_fpb);
+    RUN_TEST(test_debugmon_init_clamps_comparator_count);
     RUN_TEST(test_debugmon_init_enables_monitor);
     RUN_TEST(test_debugmon_init_idempotent);
     TEST_SUITE_END();

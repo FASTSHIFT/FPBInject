@@ -90,6 +90,11 @@ void nuttx_mock_reset(void);
 void nuttx_mock_set_pc(uint32_t pc);
 
 /**
+ * @brief Make running_regs() return NULL (no saved register context), or work again
+ */
+void nuttx_mock_set_regs_unavailable(bool unavailable);
+
+/**
  * @brief Get PC register value from mock context
  */
 uint32_t nuttx_mock_get_pc(void);

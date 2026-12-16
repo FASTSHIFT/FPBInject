@@ -32,6 +32,9 @@ static mock_debugpoint_t g_mock_debugpoints[MAX_MOCK_DEBUGPOINTS];
 #define NUM_REGS 32
 static uint32_t g_mock_regs[NUM_REGS];
 
+/* running_regs() returns NULL (no saved register context) */
+static bool g_mock_regs_unavailable = false;
+
 /* Debug monitor state */
 static bool g_mock_debugmon_enabled = false;
 
@@ -101,7 +104,7 @@ void up_disable_irq(int irq) {
  * ============================================================================ */
 
 uint32_t* running_regs(void) {
-    return g_mock_regs;
+    return g_mock_regs_unavailable ? NULL : g_mock_regs;
 }
 
 /* ============================================================================
@@ -130,6 +133,11 @@ void nuttx_mock_reset(void) {
     memset(g_mock_irq_handlers, 0, sizeof(g_mock_irq_handlers));
     memset(g_mock_irq_args, 0, sizeof(g_mock_irq_args));
     g_mock_debugmon_enabled = false;
+    g_mock_regs_unavailable = false;
+}
+
+void nuttx_mock_set_regs_unavailable(bool unavailable) {
+    g_mock_regs_unavailable = unavailable;
 }
 
 void nuttx_mock_set_pc(uint32_t pc) {

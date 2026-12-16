@@ -29,6 +29,7 @@ static struct {
     int fail_read;
     int fail_write;
     int fail_stat;
+    int fail_lseek;
     int open_count;
     int close_count;
     int read_count;
@@ -53,6 +54,9 @@ void mock_fatfs_set_fail_write(int fail) {
 
 void mock_fatfs_set_fail_stat(int fail) {
     mock_state.fail_stat = fail;
+}
+void mock_fatfs_set_fail_lseek(int fail) {
+    mock_state.fail_lseek = fail;
 }
 
 int mock_fatfs_get_open_count(void) {
@@ -187,6 +191,10 @@ FRESULT f_write(FIL* fp, const void* buff, UINT btw, UINT* bw) {
 FRESULT f_lseek(FIL* fp, FSIZE_t ofs) {
     if (!fp || !fp->mock_is_open) {
         return FR_INVALID_OBJECT;
+    }
+
+    if (mock_state.fail_lseek) {
+        return FR_DISK_ERR;
     }
 
     FILE* file = (FILE*)fp->mock_fp;

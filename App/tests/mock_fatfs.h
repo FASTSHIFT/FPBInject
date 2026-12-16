@@ -131,6 +131,7 @@ void mock_fatfs_set_fail_open(int fail);
 void mock_fatfs_set_fail_read(int fail);
 void mock_fatfs_set_fail_write(int fail);
 void mock_fatfs_set_fail_stat(int fail);
+void mock_fatfs_set_fail_lseek(int fail);
 
 /* Get mock statistics */
 int mock_fatfs_get_open_count(void);

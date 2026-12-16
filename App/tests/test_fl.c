@@ -14,6 +14,10 @@
 #include "fpb_mock_regs.h"
 #include "fl.h"
 #include "fl_cmd.h"
+#include "fpb_debugmon.h"
+#include "fpb_inject.h"
+#include "fpb_trampoline.h"
+#include "mock_fs.h"
 #include <unistd.h>
 #include <sys/stat.h>
 
@@ -3197,6 +3201,523 @@ void test_echo_info_reports_state(void) {
 }
 
 /* ============================================================================
+ * File Commands - error paths and replies
+ *
+ * The libc backend gives real failures where the C library does (a missing
+ * file, a read on a write-only stream); mock_fs gives directories and
+ * failures on demand.
+ * ============================================================================ */
+static void setup_loader_with_mock_fs(void) {
+    setup_loader_with_file();
+    mock_fs_reset();
+    test_ctx.file_ctx.fs = mock_fs_get_ops();
+}
+static void make_tmp_path(char* out, size_t size, const char* tag) {
+    snprintf(out, size, "/tmp/fl_test_%s_%d.txt", tag, getpid());
+}
+static void write_tmp_file(const char* path, const void* data, size_t len) {
+    FILE* f = fopen(path, "wb");
+    if (f) {
+        fwrite(data, 1, len, f);
+        fclose(f);
+    }
+}
+/* Open path with mode through the fopen command */
+static fl_error_t cmd_fopen_path(const char* path, const char* mode) {
+    const char* argv[] = {"fl", "--cmd", "fopen", "--path", path, "--mode", mode};
+    return fl_exec_cmd(&test_ctx, 7, argv);
+}
+void test_loader_cmd_fopen_failure_names_the_path(void) {
+    setup_loader_with_file();
+    fl_error_t result = cmd_fopen_path("/nonexistent/dir/file.txt", "r");
+    TEST_ASSERT_EQUAL(FL_ERR_IO, result);
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Failed to open: /nonexistent/dir/file.txt\n"));
+    TEST_ASSERT_NULL(test_ctx.file_ctx.fp);
+}
+void test_loader_cmd_fwrite_missing_data(void) {
+    setup_loader_with_file();
+    char path[256];
+    make_tmp_path(path, sizeof(path), "fwrite_nodata");
+    cmd_fopen_path(path, "w");
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fwrite"};
+    TEST_ASSERT_EQUAL(FL_ERR_ARGS, fl_exec_cmd(&test_ctx, 3, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Missing data\n"));
+    fl_file_close(&test_ctx.file_ctx);
+    unlink(path);
+}
+void test_loader_cmd_fwrite_invalid_base64(void) {
+    setup_loader_with_file();
+    char path[256];
+    make_tmp_path(path, sizeof(path), "fwrite_badb64");
+    cmd_fopen_path(path, "w");
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fwrite", "--data", "!!!!"};
+    TEST_ASSERT_EQUAL(FL_ERR_ENCODE, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Invalid base64 data\n"));
+    fl_file_close(&test_ctx.file_ctx);
+    struct stat st;
+    TEST_ASSERT_EQUAL(0, stat(path, &st));
+    TEST_ASSERT_EQUAL(0, st.st_size); /* nothing was written */
+    unlink(path);
+}
+void test_loader_cmd_fwrite_to_read_only_file_fails(void) {
+    setup_loader_with_file();
+    char path[256];
+    make_tmp_path(path, sizeof(path), "fwrite_ro");
+    write_tmp_file(path, "x", 1);
+    cmd_fopen_path(path, "r");
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fwrite", "--data", "SGVsbG8="};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Write failed, expected 5 bytes, actual -1 bytes\n"));
+    fl_file_close(&test_ctx.file_ctx);
+    unlink(path);
+}
+void test_loader_cmd_fwrite_short_write_fails(void) {
+    setup_loader_with_mock_fs();
+    cmd_fopen_path("/any", "w");
+    g_mock_fs_faults.write_limit = 2;
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fwrite", "--data", "SGVsbG8="};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Write failed, expected 5 bytes, actual 2 bytes\n"));
+    TEST_ASSERT_FALSE(mock_output_contains(FL_MARK_OK));
+}
+/* len <= 0 and len > FL_BUF_SIZE both mean "as much as the buffer takes" */
+static void check_fread_len_means_whole_buffer(const char* len_arg, const char* tag) {
+    setup_loader_with_file();
+    char path[256];
+    uint8_t data[100];
+    char b64[200];
+    char expect[300];
+    make_tmp_path(path, sizeof(path), tag);
+    for (size_t i = 0; i < sizeof(data); i++) {
+        data[i] = (uint8_t)(i * 7 + 1);
+    }
+    write_tmp_file(path, data, sizeof(data));
+    cmd_fopen_path(path, "r");
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fread", "--len", len_arg};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains("WARNING! Read expected 1024 bytes, actual 100 bytes\n"));
+    fl_base64_encode(data, sizeof(data), b64, sizeof(b64));
+    snprintf(expect, sizeof(expect), FL_MARK_OK " FREAD 100 bytes crc=0x%04X data=%s\n" FL_MARK_END "\n",
+             (unsigned)fl_crc16(data, sizeof(data)), b64);
+    TEST_ASSERT(mock_output_contains(expect));
+    fl_file_close(&test_ctx.file_ctx);
+    unlink(path);
+}
+void test_loader_cmd_fread_zero_len_reads_whole_buffer(void) {
+    check_fread_len_means_whole_buffer("0", "fread_len0");
+}
+void test_loader_cmd_fread_oversized_len_is_clamped(void) {
+    check_fread_len_means_whole_buffer("5000", "fread_len5000");
+}
+void test_loader_cmd_fread_from_write_only_file_fails(void) {
+    setup_loader_with_file();
+    char path[256];
+    make_tmp_path(path, sizeof(path), "fread_wo");
+    cmd_fopen_path(path, "w");
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fread", "--len", "4"};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Read failed\n"));
+    fl_file_close(&test_ctx.file_ctx);
+    unlink(path);
+}
+void test_loader_cmd_fread_at_eof(void) {
+    setup_loader_with_file();
+    char path[256];
+    make_tmp_path(path, sizeof(path), "fread_eof");
+    write_tmp_file(path, "", 0);
+    cmd_fopen_path(path, "r");
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fread"}; /* default length is 64 */
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 3, argv));
+    TEST_ASSERT(mock_output_contains("WARNING! Read expected 64 bytes, actual 0 bytes\n"));
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " FREAD 0 bytes EOF\n"));
+    TEST_ASSERT_FALSE(mock_output_contains("data="));
+    fl_file_close(&test_ctx.file_ctx);
+    unlink(path);
+}
+void test_loader_cmd_fread_complete_read_has_no_warning(void) {
+    setup_loader_with_file();
+    char path[256];
+    make_tmp_path(path, sizeof(path), "fread_full");
+    write_tmp_file(path, "Hello", 5);
+    cmd_fopen_path(path, "r");
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fread", "--len", "5"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT_FALSE(mock_output_contains("WARNING"));
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " FREAD 5 bytes crc=0x"));
+    TEST_ASSERT(mock_output_contains("data=SGVsbG8=\n"));
+    fl_file_close(&test_ctx.file_ctx);
+    unlink(path);
+}
+/* A backend that reports more bytes than the transfer buffer holds must not get through to the encoder */
+void test_loader_cmd_fread_backend_overreports_length(void) {
+    setup_loader_with_mock_fs();
+    cmd_fopen_path("/any", "r");
+    g_mock_fs_faults.read_result = 3 * FL_BUF_SIZE / 2;
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fread", "--len", "16"};
+    TEST_ASSERT_EQUAL(FL_ERR_ENCODE, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Base64 encode failed\n"));
+    TEST_ASSERT_FALSE(mock_output_contains("data="));
+}
+void test_loader_cmd_fclose_failure(void) {
+    setup_loader_with_mock_fs();
+    cmd_fopen_path("/any", "r");
+    g_mock_fs_faults.fail_close = 1;
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fclose"};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 3, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Close failed\n"));
+    /* The handle is gone either way: the next fclose has nothing to close */
+    mock_output_reset();
+    TEST_ASSERT_EQUAL(FL_ERR_STATE, fl_exec_cmd(&test_ctx, 3, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " No file open\n"));
+}
+void test_loader_cmd_fcrc_seek_failure(void) {
+    setup_loader_with_mock_fs();
+    cmd_fopen_path("/any", "r");
+    g_mock_fs_faults.fail_lseek = 1;
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fcrc", "--addr", "0x10"};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Failed to seek to offset 16\n"));
+}
+void test_loader_cmd_fcrc_read_failure(void) {
+    setup_loader_with_file();
+    char path[256];
+    make_tmp_path(path, sizeof(path), "fcrc_wo");
+    cmd_fopen_path(path, "w");
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fcrc"};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 3, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Read failed during CRC calculation\n"));
+    fl_file_close(&test_ctx.file_ctx);
+    unlink(path);
+}
+void test_loader_cmd_fseek_failure(void) {
+    setup_loader_with_mock_fs();
+    cmd_fopen_path("/any", "r");
+    g_mock_fs_faults.fail_lseek = 1;
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "fseek", "--addr", "4"};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Seek failed\n"));
+}
+void test_loader_cmd_fstat_failure_names_the_path(void) {
+    setup_loader_with_file();
+    const char* argv[] = {"fl", "--cmd", "fstat", "--path", "/nonexistent/file.txt"};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Stat failed: /nonexistent/file.txt\n"));
+}
+void test_loader_cmd_fstat_reports_type_and_size(void) {
+    setup_loader_with_mock_fs();
+    mock_fs_add_dir("/d");
+    mock_fs_add_file("/d/a.txt", 11);
+    const char* file_argv[] = {"fl", "--cmd", "fstat", "--path", "/d/a.txt"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 5, file_argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " FSTAT /d/a.txt size=11 mtime=0 type=file\n"));
+    mock_output_reset();
+    const char* dir_argv[] = {"fl", "--cmd", "fstat", "--path", "/d"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 5, dir_argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " FSTAT /d size=0 mtime=0 type=dir\n"));
+}
+void test_loader_cmd_flist_prints_entries_and_totals(void) {
+    setup_loader_with_mock_fs();
+    mock_fs_add_dir("/d");
+    mock_fs_add_file("/d/a.txt", 11);
+    mock_fs_add_dir("/d/sub");
+    mock_fs_add_file("/d/z.txt", 44);
+    const char* argv[] = {"fl", "--cmd", "flist", "--path", "/d"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains("  F a.txt 11\n  D sub\n  F z.txt 44\n" FL_MARK_OK " FLIST dir=1 file=2\n"));
+    TEST_ASSERT_EQUAL(0, mock_fs_open_dir_count());
+}
+void test_loader_cmd_flist_failure_names_the_path(void) {
+    setup_loader_with_file(); /* the libc backend cannot list directories */
+    const char* argv[] = {"fl", "--cmd", "flist", "--path", "/tmp"};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " List failed: /tmp\n"));
+}
+void test_loader_cmd_fremove_directory_tree(void) {
+    setup_loader_with_mock_fs();
+    mock_fs_add_dir("/d");
+    mock_fs_add_file("/d/a.txt", 1);
+    mock_fs_add_dir("/d/sub");
+    mock_fs_add_file("/d/sub/b.txt", 2);
+    const char* argv[] = {"fl", "--cmd", "fremove", "--path", "/d"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " FREMOVE /d\n"));
+    TEST_ASSERT_EQUAL(0, mock_fs_node_count());
+}
+void test_loader_cmd_fremove_failure_names_the_path(void) {
+    setup_loader_with_file();
+    const char* argv[] = {"fl", "--cmd", "fremove", "--path", "/nonexistent/file.txt"};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Remove failed: /nonexistent/file.txt\n"));
+}
+void test_loader_cmd_fmkdir_creates_directory(void) {
+    setup_loader_with_mock_fs();
+    const char* argv[] = {"fl", "--cmd", "fmkdir", "--path", "/newdir"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " FMKDIR /newdir\n"));
+    TEST_ASSERT_TRUE(mock_fs_exists("/newdir"));
+}
+void test_loader_cmd_fmkdir_failure_names_the_path(void) {
+    setup_loader_with_file(); /* the libc backend cannot create directories */
+    const char* argv[] = {"fl", "--cmd", "fmkdir", "--path", "/tmp/fl_test_unsupported_dir"};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Mkdir failed: /tmp/fl_test_unsupported_dir\n"));
+    TEST_ASSERT_EQUAL(-1, access("/tmp/fl_test_unsupported_dir", F_OK));
+}
+void test_loader_cmd_frename_failure_names_both_paths(void) {
+    setup_loader_with_file();
+    const char* argv[] = {"fl", "--cmd", "frename", "--path", "/nonexistent/a.txt", "--newpath", "/nonexistent/b.txt"};
+    TEST_ASSERT_EQUAL(FL_ERR_IO, fl_exec_cmd(&test_ctx, 7, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Rename failed: /nonexistent/a.txt -> /nonexistent/b.txt\n"));
+}
+/* The path commands refuse to run before a file system is attached */
+void test_loader_cmd_path_commands_need_file_context(void) {
+    static const char* const cmds[] = {"fstat", "flist", "fremove", "fmkdir", "frename"};
+    for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        setup_loader_with_file();
+        test_ctx.file_ctx.fs = NULL;
+        const char* argv[] = {"fl", "--cmd", cmds[i], "--path", "/x", "--newpath", "/y"};
+        TEST_ASSERT_EQUAL(FL_ERR_STATE, fl_exec_cmd(&test_ctx, 7, argv));
+        TEST_ASSERT(mock_output_contains(FL_MARK_ERR " File context not initialized\n"));
+    }
+}
+void test_loader_cmd_path_commands_need_path(void) {
+    static const char* const cmds[] = {"flist", "fremove", "fmkdir", "frename"};
+    for (size_t i = 0; i < sizeof(cmds) / sizeof(cmds[0]); i++) {
+        setup_loader_with_file();
+        const char* argv[] = {"fl", "--cmd", cmds[i], "--newpath", "/y"};
+        TEST_ASSERT_EQUAL(FL_ERR_ARGS, fl_exec_cmd(&test_ctx, 5, argv));
+        TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Missing path\n"));
+    }
+}
+void test_loader_cmd_frename_needs_newpath(void) {
+    setup_loader_with_file();
+    const char* argv[] = {"fl", "--cmd", "frename", "--path", "/x"};
+    TEST_ASSERT_EQUAL(FL_ERR_ARGS, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Missing newpath\n"));
+}
+/* ============================================================================
+ * Memory Commands - error paths
+ * ============================================================================ */
+void test_loader_cmd_alloc_without_malloc_cb(void) {
+    setup_loader();
+    test_ctx.malloc_cb = NULL;
+    fl_init(&test_ctx);
+    const char* argv[] = {"fl", "--cmd", "alloc", "--size", "64"};
+    TEST_ASSERT_EQUAL(FL_ERR_STATE, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " No malloc_cb\n"));
+    TEST_ASSERT_EQUAL(0, test_ctx.last_alloc);
+}
+void test_loader_cmd_alloc_frees_previous_allocation(void) {
+    setup_loader();
+    fl_init(&test_ctx);
+    const char* first[] = {"fl", "--cmd", "alloc", "--size", "64"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 5, first));
+    uintptr_t first_addr = test_ctx.last_alloc;
+    TEST_ASSERT(first_addr != 0);
+    TEST_ASSERT_EQUAL(0, mock_get_call_stats()->free_count);
+    const char* second[] = {"fl", "--cmd", "alloc", "--size", "32"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 5, second));
+    TEST_ASSERT_EQUAL(1, mock_get_call_stats()->free_count);
+    TEST_ASSERT(test_ctx.last_alloc != 0);
+    TEST_ASSERT(test_ctx.last_alloc != first_addr);
+    TEST_ASSERT_EQUAL(32, test_ctx.last_alloc_size);
+}
+void test_loader_cmd_alloc_failure(void) {
+    setup_loader();
+    fl_init(&test_ctx);
+    const char* argv[] = {"fl", "--cmd", "alloc", "--size", "100000"}; /* the mock heap has 8 KiB */
+    TEST_ASSERT_EQUAL(FL_ERR_ALLOC, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Alloc failed\n"));
+    TEST_ASSERT_EQUAL(0, test_ctx.last_alloc);
+    TEST_ASSERT_EQUAL(0, test_ctx.last_alloc_size);
+}
+void test_loader_cmd_write_invalid_base64(void) {
+    setup_loader();
+    fl_init(&test_ctx);
+    const char* argv[] = {"fl", "--cmd", "write", "--addr", "0x20000000", "--data", "!!!!"};
+    TEST_ASSERT_EQUAL(FL_ERR_ENCODE, fl_exec_cmd(&test_ctx, 7, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Invalid base64 data\n"));
+}
+/* ============================================================================
+ * Patch Commands - error paths and slot reporting
+ * ============================================================================ */
+/* A loader on a freshly started FPB driver (fpb_init() keeps what an earlier test left) */
+static void setup_loader_fresh_fpb(void) {
+    setup_loader();
+    fpb_deinit();
+}
+static fl_error_t run_patch_cmd(const char* cmd, const char* comp) {
+    const char* argv[] = {"fl", "--cmd", cmd, "--comp", comp, "--orig", "0x08001000", "--target", "0x20000100"};
+    return fl_exec_cmd(&test_ctx, 9, argv);
+}
+void test_loader_cmd_patch_invalid_comp(void) {
+    setup_loader_fresh_fpb();
+    fl_init(&test_ctx); /* 6 code comparators */
+    fl_error_t ret = run_patch_cmd("patch", "6");
+    TEST_ASSERT_EQUAL(FL_ERR_RANGE, ret);
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Invalid comp 6\n"));
+    mock_output_reset();
+    ret = run_patch_cmd("patch", "99");
+    TEST_ASSERT_EQUAL(FL_ERR_RANGE, ret);
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " Invalid comp 99\n"));
+    for (int i = 0; i < FL_MAX_SLOTS; i++) {
+        TEST_ASSERT_FALSE(test_ctx.slots[i].active);
+    }
+}
+void test_loader_cmd_tpatch_invalid_comp(void) {
+    setup_loader();
+    fl_init(&test_ctx);
+    char expect[80];
+    fl_error_t ret = run_patch_cmd("tpatch", "8");
+    TEST_ASSERT_EQUAL(FL_ERR_RANGE, ret);
+    snprintf(expect, sizeof(expect), FL_MARK_ERR " Invalid comp 8 (max %d)\n", FPB_TRAMPOLINE_COUNT - 1);
+    TEST_ASSERT(mock_output_contains(expect));
+    for (int i = 0; i < FL_MAX_SLOTS; i++) {
+        TEST_ASSERT_FALSE(test_ctx.slots[i].active);
+    }
+}
+void test_loader_cmd_dpatch_invalid_comp(void) {
+    setup_loader();
+    fl_init(&test_ctx);
+    char expect[80];
+    fl_error_t ret = run_patch_cmd("dpatch", "8");
+    TEST_ASSERT_EQUAL(FL_ERR_RANGE, ret);
+    snprintf(expect, sizeof(expect), FL_MARK_ERR " Invalid comp 8 (max %d)\n", FPB_DEBUGMON_MAX_REDIRECTS - 1);
+    TEST_ASSERT(mock_output_contains(expect));
+    for (int i = 0; i < FL_MAX_SLOTS; i++) {
+        TEST_ASSERT_FALSE(test_ctx.slots[i].active);
+    }
+}
+void test_loader_cmd_dpatch_debugmon_init_failure(void) {
+    setup_loader();
+    fl_init(&test_ctx);
+    fpb_debugmon_deinit();
+    fpb_mock_configure(0, 0); /* the FPB disappears: DebugMonitor cannot start */
+    fl_error_t ret = run_patch_cmd("dpatch", "0");
+    TEST_ASSERT_EQUAL(FL_ERR_HW, ret);
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " DebugMonitor init failed\n"));
+    TEST_ASSERT_FALSE(test_ctx.slots[0].active);
+    TEST_ASSERT_FALSE(fpb_debugmon_is_active());
+    mock_fpb_reset();
+}
+void test_loader_cmd_dpatch_set_redirect_failure(void) {
+    setup_loader();
+    fpb_mock_configure(2, 0);
+    fl_init(&test_ctx);
+    fpb_debugmon_deinit();
+    /* DebugMonitor starts with the 2 comparators there are; comparator 5 does not exist */
+    fl_error_t ret = run_patch_cmd("dpatch", "5");
+    TEST_ASSERT_EQUAL(FL_ERR_HW, ret);
+    TEST_ASSERT(mock_output_contains(FL_MARK_ERR " fpb_debugmon_set_redirect failed: -1\n"));
+    TEST_ASSERT_FALSE(test_ctx.slots[5].active);
+    fpb_debugmon_deinit();
+    mock_fpb_reset();
+}
+void test_loader_cmd_info_lists_active_slots(void) {
+    setup_loader_fresh_fpb();
+    fl_init(&test_ctx);
+    fpb_debugmon_deinit();
+    /* DebugMonitor first: its start-up clears every comparator, a remap patch made before would be lost */
+    const char* dalloc_argv[] = {"fl", "--cmd", "alloc", "--size", "32"};
+    fl_exec_cmd(&test_ctx, 5, dalloc_argv);
+    fl_error_t ret = run_patch_cmd("dpatch", "1");
+    TEST_ASSERT_EQUAL(FL_OK, ret);
+    const char* alloc_argv[] = {"fl", "--cmd", "alloc", "--size", "64"};
+    fl_exec_cmd(&test_ctx, 5, alloc_argv);
+    ret = run_patch_cmd("patch", "0");
+    TEST_ASSERT_EQUAL(FL_OK, ret);
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "info"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 3, argv));
+    TEST_ASSERT(mock_output_contains("Used: 96\n"));
+    TEST_ASSERT(mock_output_contains("Slots: 2/6\n"));
+    TEST_ASSERT(mock_output_contains("Slot[0]: 0x08001000 -> 0x20000100, 64 bytes (COMP=0x"));
+    TEST_ASSERT(mock_output_contains(", remap, on)\n"));
+    TEST_ASSERT(mock_output_contains("Slot[1]: 0x08001000 -> 0x20000100, 32 bytes (COMP=0x"));
+    TEST_ASSERT(mock_output_contains(", debugmon, on)\n"));
+    TEST_ASSERT(mock_output_contains("Slot[2]: empty (COMP=0x00000000, off)\n"));
+    const char* unpatch_argv[] = {"fl", "--cmd", "unpatch", "--all"};
+    fl_exec_cmd(&test_ctx, 4, unpatch_argv);
+    fpb_debugmon_deinit();
+    mock_fpb_reset();
+}
+void test_loader_cmd_info_without_fpb(void) {
+    setup_loader();
+    fl_init(&test_ctx);
+    fpb_mock_configure(0, 0);
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "info"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 3, argv));
+    TEST_ASSERT(mock_output_contains("FPB: not available\n"));
+    TEST_ASSERT_FALSE(mock_output_contains("FP_REMAP"));
+    mock_fpb_reset();
+}
+void test_loader_cmd_unpatch_frees_slot_memory(void) {
+    setup_loader();
+    fl_init(&test_ctx);
+    const char* alloc_argv[] = {"fl", "--cmd", "alloc", "--size", "64"};
+    fl_exec_cmd(&test_ctx, 5, alloc_argv);
+    uintptr_t addr = test_ctx.last_alloc;
+    fl_error_t ret = run_patch_cmd("patch", "0");
+    TEST_ASSERT_EQUAL(FL_OK, ret);
+    TEST_ASSERT_EQUAL(addr, test_ctx.slots[0].alloc_addr);
+    TEST_ASSERT_EQUAL(0, mock_get_call_stats()->free_count);
+    mock_output_reset();
+    const char* argv[] = {"fl", "--cmd", "unpatch", "--comp", "0"};
+    TEST_ASSERT_EQUAL(FL_OK, fl_exec_cmd(&test_ctx, 5, argv));
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " Cleared slot 0\n"));
+    TEST_ASSERT_EQUAL(1, mock_get_call_stats()->free_count);
+    TEST_ASSERT_FALSE(test_ctx.slots[0].active);
+    TEST_ASSERT_EQUAL(0, test_ctx.slots[0].alloc_addr);
+}
+/* ============================================================================
+ * Codec Tests
+ * ============================================================================ */
+void test_codec_base64_decode_null_args(void) {
+    uint8_t out[8];
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode(NULL, out, sizeof(out)));
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode("QUJD", NULL, sizeof(out)));
+}
+void test_codec_base64_decode_rejects_non_ascii(void) {
+    uint8_t out[8];
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode("QUJ\xC3", out, sizeof(out)));
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode("\xFF"
+                                           "UJD",
+                                           out, sizeof(out)));
+    TEST_ASSERT_EQUAL(3, fl_base64_decode("QUJD", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_MEMORY("ABC", out, 3);
+}
+void test_codec_base64_encode_rejects_bad_args(void) {
+    char out[8];
+    const uint8_t data[3] = {'A', 'B', 'C'};
+    TEST_ASSERT_EQUAL(-1, fl_base64_encode(NULL, 3, out, sizeof(out)));
+    TEST_ASSERT_EQUAL(-1, fl_base64_encode(data, 3, NULL, sizeof(out)));
+    TEST_ASSERT_EQUAL(-1, fl_base64_encode(data, 3, out, 0));
+}
+/* 3 bytes encode to 4 characters and need room for the terminating NUL */
+void test_codec_base64_encode_output_must_fit(void) {
+    char out[8];
+    const uint8_t data[3] = {'A', 'B', 'C'};
+    memset(out, 'x', sizeof(out));
+    TEST_ASSERT_EQUAL(-1, fl_base64_encode(data, 3, out, 4));
+    TEST_ASSERT_EQUAL('x', out[0]); /* nothing was written */
+    TEST_ASSERT_EQUAL(4, fl_base64_encode(data, 3, out, 5));
+    TEST_ASSERT_STR_EQUAL("QUJD", out);
+}
+/* ============================================================================
  * Test Runner
  * ============================================================================ */
 
@@ -3420,5 +3941,55 @@ void run_loader_tests(void) {
     RUN_TEST(test_echo_enable_failure_is_retried);
     RUN_TEST(test_echo_disable_failure_does_not_block_restore);
     RUN_TEST(test_echo_info_reports_state);
+    TEST_SUITE_BEGIN("func_loader - File Command Errors");
+    RUN_TEST(test_loader_cmd_fopen_failure_names_the_path);
+    RUN_TEST(test_loader_cmd_fwrite_missing_data);
+    RUN_TEST(test_loader_cmd_fwrite_invalid_base64);
+    RUN_TEST(test_loader_cmd_fwrite_to_read_only_file_fails);
+    RUN_TEST(test_loader_cmd_fwrite_short_write_fails);
+    RUN_TEST(test_loader_cmd_fread_zero_len_reads_whole_buffer);
+    RUN_TEST(test_loader_cmd_fread_oversized_len_is_clamped);
+    RUN_TEST(test_loader_cmd_fread_from_write_only_file_fails);
+    RUN_TEST(test_loader_cmd_fread_at_eof);
+    RUN_TEST(test_loader_cmd_fread_complete_read_has_no_warning);
+    RUN_TEST(test_loader_cmd_fread_backend_overreports_length);
+    RUN_TEST(test_loader_cmd_fclose_failure);
+    RUN_TEST(test_loader_cmd_fcrc_seek_failure);
+    RUN_TEST(test_loader_cmd_fcrc_read_failure);
+    RUN_TEST(test_loader_cmd_fseek_failure);
+    RUN_TEST(test_loader_cmd_fstat_failure_names_the_path);
+    RUN_TEST(test_loader_cmd_fstat_reports_type_and_size);
+    RUN_TEST(test_loader_cmd_flist_prints_entries_and_totals);
+    RUN_TEST(test_loader_cmd_flist_failure_names_the_path);
+    RUN_TEST(test_loader_cmd_fremove_directory_tree);
+    RUN_TEST(test_loader_cmd_fremove_failure_names_the_path);
+    RUN_TEST(test_loader_cmd_fmkdir_creates_directory);
+    RUN_TEST(test_loader_cmd_fmkdir_failure_names_the_path);
+    RUN_TEST(test_loader_cmd_frename_failure_names_both_paths);
+    RUN_TEST(test_loader_cmd_path_commands_need_file_context);
+    RUN_TEST(test_loader_cmd_path_commands_need_path);
+    RUN_TEST(test_loader_cmd_frename_needs_newpath);
+    TEST_SUITE_END();
+    TEST_SUITE_BEGIN("func_loader - Memory Command Errors");
+    RUN_TEST(test_loader_cmd_alloc_without_malloc_cb);
+    RUN_TEST(test_loader_cmd_alloc_frees_previous_allocation);
+    RUN_TEST(test_loader_cmd_alloc_failure);
+    RUN_TEST(test_loader_cmd_write_invalid_base64);
+    TEST_SUITE_END();
+    TEST_SUITE_BEGIN("func_loader - Patch Command Errors");
+    RUN_TEST(test_loader_cmd_patch_invalid_comp);
+    RUN_TEST(test_loader_cmd_tpatch_invalid_comp);
+    RUN_TEST(test_loader_cmd_dpatch_invalid_comp);
+    RUN_TEST(test_loader_cmd_dpatch_debugmon_init_failure);
+    RUN_TEST(test_loader_cmd_dpatch_set_redirect_failure);
+    RUN_TEST(test_loader_cmd_info_lists_active_slots);
+    RUN_TEST(test_loader_cmd_info_without_fpb);
+    RUN_TEST(test_loader_cmd_unpatch_frees_slot_memory);
+    TEST_SUITE_END();
+    TEST_SUITE_BEGIN("func_loader - Codec");
+    RUN_TEST(test_codec_base64_decode_null_args);
+    RUN_TEST(test_codec_base64_decode_rejects_non_ascii);
+    RUN_TEST(test_codec_base64_encode_rejects_bad_args);
+    RUN_TEST(test_codec_base64_encode_output_must_fit);
     TEST_SUITE_END();
 }

@@ -119,6 +119,8 @@ set(SUT_SOURCES_NUTTX
 # Mock/Test Framework Sources
 # ============================================================================
 set(MOCK_SOURCES fpb_mock_regs.c mock_hardware.c)
+# In-memory file system with fault injection (fl_file.c, file command tests)
+set(MOCK_SOURCES_MAIN ${MOCK_SOURCES} mock_fs.c)
 
 set(MOCK_SOURCES_NUTTX fpb_mock_regs.c mock_hardware.c
                        ${NUTTX_MOCK_DIR}/nuttx_mock.c)
@@ -147,7 +149,7 @@ set(TEST_SOURCES_FATFS test_main_fatfs.c test_fl_file_fatfs.c)
 # ============================================================================
 # Main test executable (standard debugmon)
 # ============================================================================
-add_executable(test_runner ${SUT_SOURCES_MAIN} ${MOCK_SOURCES}
+add_executable(test_runner ${SUT_SOURCES_MAIN} ${MOCK_SOURCES_MAIN}
                            ${TEST_FRAMEWORK_SOURCES} ${TEST_SOURCES_MAIN})
 target_link_libraries(test_runner m)
 

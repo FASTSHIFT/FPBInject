@@ -217,6 +217,34 @@ static void test_nuttx_debugmon_clear_redirect_double(void) {
     teardown_nuttx_debugmon();
 }
 
+static void test_nuttx_debugmon_clear_redirect_not_initialized(void) {
+    setup_nuttx_debugmon();
+    TEST_ASSERT_EQUAL(-1, fpb_debugmon_clear_redirect(0));
+    teardown_nuttx_debugmon();
+}
+static void dummy_debugpoint_cb(int type, void* addr, size_t size, void* arg) {
+    (void)type;
+    (void)addr;
+    (void)size;
+    (void)arg;
+}
+/* The OS has no debugpoint left: the redirect is refused and leaves no trace */
+static void test_nuttx_debugmon_set_redirect_fails_without_free_debugpoint(void) {
+    setup_nuttx_debugmon();
+    fpb_debugmon_init();
+    for (int i = 0; i < 8; i++) {
+        TEST_ASSERT_EQUAL(0, up_debugpoint_add(DEBUGPOINT_BREAKPOINT, (void*)(uintptr_t)(0x1000 + i * 4), 0,
+                                               dummy_debugpoint_cb, NULL));
+    }
+    TEST_ASSERT_EQUAL(-1, fpb_debugmon_set_redirect(0, 0x08001000, 0x08002001));
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_get_redirect(0x08001000));
+    TEST_ASSERT_EQUAL(8, nuttx_mock_get_debugpoint_count());
+    /* Once the OS has room again the same request goes through */
+    TEST_ASSERT_EQUAL(0, up_debugpoint_remove(DEBUGPOINT_BREAKPOINT, (void*)(uintptr_t)0x1000, 0));
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_set_redirect(0, 0x08001000, 0x08002001));
+    TEST_ASSERT_EQUAL_HEX(0x08002001, fpb_debugmon_get_redirect(0x08001000));
+    teardown_nuttx_debugmon();
+}
 /* ============================================================================
  * Get Redirect Tests
  * ============================================================================ */
@@ -331,6 +359,30 @@ static void test_nuttx_debugmon_callback_no_breakpoint(void) {
     teardown_nuttx_debugmon();
 }
 
+/* A debugpoint that outlives its redirect entry must not move the PC */
+static void test_nuttx_debugmon_callback_ignores_cleared_redirect(void) {
+    setup_nuttx_debugmon();
+    fpb_debugmon_init();
+    /* Two comparators on one address. Clearing comp 0 removes the first debugpoint at that
+     * address (that of comp 1) and leaves the one whose redirect entry was just cleared. */
+    fpb_debugmon_set_redirect(1, 0x08001000, 0x08002001);
+    fpb_debugmon_set_redirect(0, 0x08001000, 0x08003001);
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_clear_redirect(0));
+    TEST_ASSERT_EQUAL(1, nuttx_mock_get_debugpoint_count());
+    TEST_ASSERT_EQUAL(0, nuttx_mock_trigger_breakpoint(0x08001000));
+    TEST_ASSERT_EQUAL_HEX(0x08001000, nuttx_mock_get_pc());
+    teardown_nuttx_debugmon();
+}
+static void test_nuttx_debugmon_callback_without_register_context(void) {
+    setup_nuttx_debugmon();
+    fpb_debugmon_init();
+    fpb_debugmon_set_redirect(0, 0x08001000, 0x08002001);
+    nuttx_mock_set_regs_unavailable(true);
+    TEST_ASSERT_EQUAL(0, nuttx_mock_trigger_breakpoint(0x08001000));
+    nuttx_mock_set_regs_unavailable(false);
+    TEST_ASSERT_EQUAL_HEX(0x08001000, nuttx_mock_get_pc()); /* not redirected */
+    teardown_nuttx_debugmon();
+}
 /* ============================================================================
  * Handler Tests
  * ============================================================================ */
@@ -387,6 +439,7 @@ void run_fpb_debugmon_nuttx_tests(void) {
     RUN_TEST(test_nuttx_debugmon_set_redirect_not_initialized);
     RUN_TEST(test_nuttx_debugmon_set_redirect_multiple);
     RUN_TEST(test_nuttx_debugmon_set_redirect_replace_existing);
+    RUN_TEST(test_nuttx_debugmon_set_redirect_fails_without_free_debugpoint);
     TEST_SUITE_END();
 
     TEST_SUITE_BEGIN("fpb_debugmon_nuttx - Clear Redirect");
@@ -395,6 +448,7 @@ void run_fpb_debugmon_nuttx_tests(void) {
     RUN_TEST(test_nuttx_debugmon_clear_redirect_invalid_comp_id);
     RUN_TEST(test_nuttx_debugmon_clear_redirect_multiple);
     RUN_TEST(test_nuttx_debugmon_clear_redirect_double);
+    RUN_TEST(test_nuttx_debugmon_clear_redirect_not_initialized);
     TEST_SUITE_END();
 
     TEST_SUITE_BEGIN("fpb_debugmon_nuttx - Get Redirect");
@@ -409,6 +463,8 @@ void run_fpb_debugmon_nuttx_tests(void) {
     RUN_TEST(test_nuttx_debugmon_callback_triggers);
     RUN_TEST(test_nuttx_debugmon_callback_with_thumb_bit);
     RUN_TEST(test_nuttx_debugmon_callback_no_breakpoint);
+    RUN_TEST(test_nuttx_debugmon_callback_ignores_cleared_redirect);
+    RUN_TEST(test_nuttx_debugmon_callback_without_register_context);
     TEST_SUITE_END();
 
     TEST_SUITE_BEGIN("fpb_debugmon_nuttx - Handler");

@@ -10,6 +10,7 @@
 #include "fpb_mock_regs.h"
 #include "fl.h"
 #include "fl_stream.h"
+#include "fl_log.h"
 #include "fl_codec.h"
 
 /* Test context and stream */
@@ -177,6 +178,82 @@ void test_stream_process_crlf(void) {
     /* Should handle CRLF */
 }
 
+/* ============================================================================
+ * fl_stream_process - serial callbacks and line editing
+ * ============================================================================ */
+static int s_zero_read_calls;
+static int zero_read_cb(uint8_t* buf, size_t len) {
+    (void)buf;
+    (void)len;
+    s_zero_read_calls++;
+    return 0;
+}
+static int always_available_cb(void) {
+    return 1;
+}
+void test_stream_process_needs_serial_callbacks(void) {
+    setup_stream();
+    mock_serial_set_input("fl --cmd ping\n");
+    /* No serial interface at all */
+    test_stream.serial = NULL;
+    fl_stream_process(&test_stream);
+    TEST_ASSERT_EQUAL((size_t)0, test_stream.line_pos);
+    TEST_ASSERT_EQUAL(0, (int)strlen(mock_output_get()));
+    /* Without read_cb or available_cb the input is left alone */
+    fl_serial_t no_read = {.read_cb = NULL, .write_cb = mock_serial_write, .available_cb = mock_serial_available};
+    test_stream.serial = &no_read;
+    fl_stream_process(&test_stream);
+    fl_serial_t no_available = {.read_cb = mock_serial_read, .write_cb = mock_serial_write, .available_cb = NULL};
+    test_stream.serial = &no_available;
+    fl_stream_process(&test_stream);
+    TEST_ASSERT_EQUAL(14, mock_serial_available());
+    TEST_ASSERT_EQUAL((size_t)0, test_stream.line_pos);
+    TEST_ASSERT_EQUAL(0, (int)strlen(mock_output_get()));
+    /* With both, the line runs */
+    test_stream.serial = &test_serial;
+    fl_stream_process(&test_stream);
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " PONG\n"));
+}
+void test_stream_process_stops_when_read_returns_nothing(void) {
+    setup_stream();
+    fl_serial_t stuck = {.read_cb = zero_read_cb, .write_cb = mock_serial_write, .available_cb = always_available_cb};
+    test_stream.serial = &stuck;
+    s_zero_read_calls = 0;
+    fl_stream_process(&test_stream); /* would never return if a short read did not end the loop */
+    TEST_ASSERT_EQUAL(1, s_zero_read_calls);
+    TEST_ASSERT_EQUAL((size_t)0, test_stream.line_pos);
+    TEST_ASSERT_EQUAL(0, (int)strlen(mock_output_get()));
+}
+void test_stream_process_backspace_edits_line(void) {
+    setup_stream();
+    mock_serial_set_input("fl --cmd pinX\bg\n");
+    fl_stream_process(&test_stream);
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " PONG\n"));
+    TEST_ASSERT_EQUAL((size_t)0, test_stream.line_pos);
+}
+void test_stream_process_delete_key_edits_line(void) {
+    setup_stream();
+    mock_serial_set_input("fl --cmd pinX\x7Fg\n");
+    fl_stream_process(&test_stream);
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " PONG\n"));
+    TEST_ASSERT_EQUAL((size_t)0, test_stream.line_pos);
+}
+void test_stream_process_backspace_keeps_rest_of_line(void) {
+    setup_stream();
+    mock_serial_set_input("abc\b");
+    fl_stream_process(&test_stream);
+    TEST_ASSERT_EQUAL((size_t)2, test_stream.line_pos);
+    TEST_ASSERT(strncmp(line_buf, "ab", 2) == 0);
+}
+void test_stream_process_backspace_on_empty_line_is_ignored(void) {
+    setup_stream();
+    mock_serial_set_input("\b\x7F\b");
+    fl_stream_process(&test_stream);
+    TEST_ASSERT_EQUAL((size_t)0, test_stream.line_pos);
+    mock_serial_set_input("fl --cmd ping\n");
+    fl_stream_process(&test_stream);
+    TEST_ASSERT(mock_output_contains(FL_MARK_OK " PONG\n"));
+}
 /* ============================================================================
  * Edge Cases
  * ============================================================================ */
@@ -406,6 +483,14 @@ void run_stream_tests(void) {
     RUN_TEST(test_stream_process_crlf);
     TEST_SUITE_END();
 
+    TEST_SUITE_BEGIN("func_loader_stream - Callbacks and Line Editing");
+    RUN_TEST(test_stream_process_needs_serial_callbacks);
+    RUN_TEST(test_stream_process_stops_when_read_returns_nothing);
+    RUN_TEST(test_stream_process_backspace_edits_line);
+    RUN_TEST(test_stream_process_delete_key_edits_line);
+    RUN_TEST(test_stream_process_backspace_keeps_rest_of_line);
+    RUN_TEST(test_stream_process_backspace_on_empty_line_is_ignored);
+    TEST_SUITE_END();
     TEST_SUITE_BEGIN("func_loader_stream - Edge Cases");
     RUN_TEST(test_stream_long_line);
     RUN_TEST(test_stream_quoted_args);
