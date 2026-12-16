@@ -11,6 +11,7 @@ Provides injection operations based on fpb_loader.py but adapted for web server 
 
 import logging
 import os
+import re
 import time
 from contextlib import contextmanager
 from typing import Dict, Optional, Tuple
@@ -300,6 +301,105 @@ class FPBInject:
         """Extract symbols from ELF file using nm."""
         return elf_utils.get_symbols(elf_path, self._toolchain_path)
 
+    # "name@0x08005230": a function name with the address of the one meant
+    _TARGET_SPEC_RE = re.compile(r"^(?P<name>.+?)@(?P<addr>0[xX][0-9a-fA-F]+)$")
+
+    @classmethod
+    def parse_target_spec(cls, spec: str) -> Tuple[str, Optional[int]]:
+        """Split an inject target into its function name and optional address.
+
+        ``"blink_cb"`` -> ``("blink_cb", None)``;
+        ``"blink_cb@0x08005230"`` -> ``("blink_cb", 0x08005230)``.
+        """
+        m = cls._TARGET_SPEC_RE.match(spec or "")
+        if not m:
+            return spec, None
+        return m.group("name"), int(m.group("addr"), 16)
+
+    def resolve_target(self, spec: str) -> Tuple[Optional[int], str, Optional[dict]]:
+        """Find the address of an inject target.
+
+        ``spec`` is a function name, or ``name@0xADDR`` to say which one when
+        several functions share the name (static functions of the same name in
+        different files, C++ overloads). A name that matches more than one
+        function is refused, not guessed: the first match used to win.
+
+        Returns:
+            ``(address, function name, None)`` on success, or
+            ``(None, function name, error)`` where error is
+            ``{"error": str, "candidates": [{"addr", "type", "location"}]}``
+            (``candidates`` only when the name is ambiguous or the address
+            does not belong to it).
+        """
+        name, wanted = self.parse_target_spec(spec)
+        elf_path = getattr(self.device, "elf_path", None)
+        candidates = []
+        if elf_path and os.path.exists(elf_path):
+            candidates = elf_utils.get_symbol_candidates(
+                elf_path, name, self._toolchain_path
+            )
+        if candidates:
+            if wanted is None:
+                return None, name, self._ambiguous_error(name, candidates)
+            if (wanted & ~1) not in {c["addr"] & ~1 for c in candidates}:
+                return None, name, self._ambiguous_error(name, candidates, wanted)
+            return wanted, name, None
+        resolved = self._resolve_symbol_addr(name)
+        if wanted is None:
+            if resolved is None:
+                return (
+                    None,
+                    name,
+                    {"error": f"Target function '{name}' not found in ELF"},
+                )
+            return resolved, name, None
+        if resolved is not None and (resolved & ~1) != (wanted & ~1):
+            return (
+                None,
+                name,
+                {
+                    "error": f"Address 0x{wanted:08X} is not the address of "
+                    f"'{name}' (0x{resolved:08X} in the ELF)"
+                },
+            )
+        return wanted, name, None
+
+    def _ambiguous_error(
+        self, name: str, candidates: list, wanted: Optional[int] = None
+    ) -> dict:
+        """Error for a name that matches several functions, listing them."""
+        elf_path = self.device.elf_path
+        where = elf_utils.describe_addresses(
+            elf_path, [c["addr"] for c in candidates], self._toolchain_path
+        )
+        listing = [
+            {
+                "addr": f"0x{c['addr']:08X}",
+                "type": c["nm_type"],
+                "name": c["name"],
+                "location": where.get(c["addr"], ""),
+            }
+            for c in candidates
+        ]
+        lines = [
+            f"  {c['addr']}  {c['type']}  {c['location'] or c['name']}" for c in listing
+        ]
+        if wanted is None:
+            head = (
+                f"Target function '{name}' is ambiguous: {len(candidates)} "
+                "functions have this name."
+            )
+        else:
+            head = (
+                f"Address 0x{wanted:08X} is not one of the functions named "
+                f"'{name}'."
+            )
+        hint = f"Pick one with its address: {name}@0x<address> (inject --addr)."
+        return {
+            "error": "\n".join([head, hint] + lines),
+            "candidates": listing,
+        }
+
     def _resolve_symbol_addr(self, sym_name: str) -> Optional[int]:
         """Resolve a symbol name to its address.
 
@@ -555,10 +655,9 @@ class FPBInject:
         if not elf_path or not os.path.exists(elf_path):
             return False, {"error": "ELF file not found"}
 
-        target_addr = self._resolve_symbol_addr(target_func)
+        target_addr, target_func, target_error = self.resolve_target(target_func)
         if target_addr is None:
-            return False, {"error": f"Target function '{target_func}' not found in ELF"}
-
+            return False, target_error
         result["target_addr"] = f"0x{target_addr:08X}"
 
         actual_comp = comp

@@ -463,7 +463,10 @@ class Client:
         compile_commands: Optional[str] = None,
         patch_mode: str = "trampoline",
         comp: int = -1,
+        target_addr: Optional[int] = None,
     ) -> Dict[str, Any]:
+        if target_addr is not None:
+            target_func = f"{target_func}@0x{target_addr:08X}"
         if self._proxy is not None:
             return self._call(
                 self._proxy.inject,

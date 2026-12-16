@@ -237,7 +237,11 @@ Notes:
     inject_parser = subparsers.add_parser(
         "inject", help="Inject patch to device (requires device)"
     )
-    inject_parser.add_argument("target_func", help="Target function name to replace")
+    inject_parser.add_argument(
+        "target_func",
+        help="Target function name to replace; name@0xADDR picks the function "
+        "at that address when several share the name",
+    )
     inject_parser.add_argument("source_file", help="Source C file")
     inject_parser.add_argument(
         "--mode",
@@ -248,6 +252,15 @@ Notes:
     )
     inject_parser.add_argument(
         "--comp", type=int, default=-1, help="FPB comparator slot (-1 for auto)"
+    )
+    inject_parser.add_argument(
+        "--addr",
+        type=lambda text: int(text, 0),
+        default=None,
+        metavar="ADDR",
+        help="Address of the function to replace, for a name shared by several "
+        "functions (static functions of the same name, C++ overloads). Same as "
+        "target_func@ADDR; the error for an ambiguous name lists the addresses",
     )
     inject_parser.add_argument(
         "--verify", action="store_true", help="Verify patch after injection"

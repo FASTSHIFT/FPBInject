@@ -291,6 +291,7 @@ fpbinject inject <target_func> <source_file> [options]
 Options:
   --mode <mode>   Patch mode: trampoline|debugmon|direct (default: trampoline)
   --comp <num>    FPB slot number (-1 for auto, default: -1)
+  --addr <addr>   Address of the function to replace (same as <target_func>@<addr>)
   --verify        Verify patch after injection
 ```
 
@@ -300,8 +301,15 @@ fpbinject --elf firmware.elf --compile-commands build/compile_commands.json \
     inject digitalWrite patch.c
 ```
 
-#### `unpatch` - Remove patch
+**Functions that share a name.** Static functions of the same name in different files, and C++ overloads, give several ELF symbols with one name. `inject` does not pick one: it fails with `"error"` and a `"candidates"` list (`addr`, `type`, `name`, and `location` as `file:line` when the ELF has debug info). Repeat the command with the address of the one you mean:
 
+```bash
+fpbinject inject blink_cb patch.c --addr 0x08005230     # or: inject blink_cb@0x08005230 patch.c
+```
+
+The address must be one of the candidates (the Thumb bit is ignored). For a name with a single function, `name@addr` is accepted only when the address is that function's.
+
+#### `unpatch` - Remove patch
 ```bash
 fpbinject unpatch --comp <slot>
 fpbinject unpatch --all

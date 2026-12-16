@@ -635,9 +635,20 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin, DiagCommandsMixin):
         patch_mode: str = "trampoline",
         comp: int = -1,
         verify: bool = False,
+        target_addr: Optional[int] = None,
     ) -> None:
-        """Inject patch to device (requires serial connection)"""
+        """Inject patch to device (requires serial connection)
+
+        ``target_addr`` selects one of several functions that share the name
+        ``target_func``; it is the same as passing ``target_func@0xADDR``.
+        """
         try:
+            if target_addr is not None:
+                if "@" in target_func:
+                    raise FPBCLIError(
+                        "Give the address once: either target@ADDR or --addr"
+                    )
+                target_func = f"{target_func}@0x{target_addr:08X}"
             source_path = Path(source_file)
             if not source_path.exists():
                 raise FPBCLIError(f"Source file not found: {source_file}")
@@ -1317,6 +1328,7 @@ def main():
                 args.mode,
                 args.comp,
                 args.verify,
+                target_addr=args.addr,
             )
         elif args.command == "unpatch":
             cli.unpatch(args.comp, args.all)

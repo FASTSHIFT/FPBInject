@@ -205,13 +205,35 @@ def _merge_regions(
     return merged
 
 
+# Symbols with the same name at different addresses, per ELF:
+# {elf_path: (mtime, {name: [{"addr", "nm_type", "name"}, ...]})}
+_ambiguous_cache: Dict[str, Tuple[float, Dict[str, List[dict]]]] = {}
+
+
+def _note_candidate(
+    seen: Dict[str, Dict[int, dict]], key: str, addr: int, nm_type: str, full: str
+) -> None:
+    """Remember a function symbol under ``key``, one entry per address."""
+    if _nm_type_to_category(nm_type) != "function":
+        return
+    # Bit 0 of a Thumb function address is the mode bit, not part of the address
+    seen.setdefault(key, {}).setdefault(
+        addr & ~1, {"addr": addr, "nm_type": nm_type, "name": full}
+    )
+
+
 def get_symbols(elf_path: str, toolchain_path: Optional[str] = None) -> Dict[str, dict]:
     """Extract symbols from ELF file using nm.
 
     Returns a dictionary: {name: {"addr": int, "sym_type": str}}
     where sym_type is one of: "function", "variable", "const", "other".
+
+    When several symbols share a name (static functions of the same name in
+    different files, C++ overloads) the last one is kept here. The others are
+    reported by get_symbol_candidates().
     """
     symbols: Dict[str, dict] = {}
+    seen: Dict[str, Dict[int, dict]] = {}
     try:
         nm_tool = get_tool_path("arm-none-eabi-nm", toolchain_path)
         env = get_subprocess_env(toolchain_path)
@@ -232,6 +254,7 @@ def get_symbols(elf_path: str, toolchain_path: Optional[str] = None) -> Dict[str
                     sym_type = _nm_type_to_category(parts[1])
                     name = parts[2]
                     symbols[name] = {"addr": addr, "sym_type": sym_type}
+                    _note_candidate(seen, name, addr, parts[1], name)
                 except ValueError:
                     pass
 
@@ -254,12 +277,86 @@ def get_symbols(elf_path: str, toolchain_path: Optional[str] = None) -> Dict[str
                     if "(" in full_name:
                         short_name = full_name.split("(")[0]
                         symbols[short_name] = info
+                        _note_candidate(seen, short_name, addr, parts[1], full_name)
                     symbols[full_name] = info
+                    _note_candidate(seen, full_name, addr, parts[1], full_name)
                 except ValueError:
                     pass
     except Exception as e:
         logger.error(f"Error reading symbols via nm: {e}")
+    ambiguous = {
+        key: sorted(by_addr.values(), key=lambda c: c["addr"])
+        for key, by_addr in seen.items()
+        if len(by_addr) > 1
+    }
+    try:
+        _ambiguous_cache[elf_path] = (os.path.getmtime(elf_path), ambiguous)
+    except OSError:
+        _ambiguous_cache.pop(elf_path, None)
     return symbols
+
+
+def get_symbol_candidates(
+    elf_path: str, name: str, toolchain_path: Optional[str] = None
+) -> List[dict]:
+    """Return every function symbol called ``name`` when it is not unique.
+
+    Two symbols are the same function when their addresses are equal, apart
+    from the Thumb bit. A name that has one function, or none, returns an
+    empty list, so a non-empty result means the name does not identify a
+    function.
+
+    Returns:
+        [{"addr": int, "nm_type": "t" | "T" | "W" | ..., "name": str}, ...]
+        sorted by address.
+    """
+    try:
+        mtime = os.path.getmtime(elf_path)
+    except OSError:
+        return []
+    cached = _ambiguous_cache.get(elf_path)
+    if cached is None or cached[0] != mtime:
+        get_symbols(elf_path, toolchain_path)  # fills the cache
+        cached = _ambiguous_cache.get(elf_path)
+    if cached is None or cached[0] != mtime:
+        return []
+    return [dict(c) for c in cached[1].get(name, [])]
+
+
+def describe_addresses(
+    elf_path: str, addrs: List[int], toolchain_path: Optional[str] = None
+) -> Dict[int, str]:
+    """Map addresses to "file:line" with addr2line (best effort).
+
+    Needs debug info in the ELF. An address that cannot be resolved is left
+    out; the whole result is empty when the tool is missing or fails.
+    """
+    if not addrs:
+        return {}
+    try:
+        tool = get_tool_path("arm-none-eabi-addr2line", toolchain_path)
+        result = subprocess.run(
+            [tool, "-e", elf_path, "-a"] + [f"0x{a & ~1:x}" for a in addrs],
+            capture_output=True,
+            text=True,
+            timeout=30,
+            env=get_subprocess_env(toolchain_path),
+        )
+    except Exception as e:
+        logger.debug(f"addr2line failed: {e}")
+        return {}
+    out: Dict[int, str] = {}
+    lines = result.stdout.splitlines()
+    # -a prints the address, then "file:line" for each address
+    for i in range(0, len(lines) - 1, 2):
+        location = lines[i + 1].strip()
+        if location and not location.startswith("??"):
+            try:
+                out[int(lines[i], 16)] = location
+            except ValueError:
+                pass
+    # Map back to the addresses that were asked for (Thumb bit)
+    return {a: out[a & ~1] for a in addrs if (a & ~1) in out}
 
 
 def get_elf_build_time(elf_path: str) -> Optional[str]:

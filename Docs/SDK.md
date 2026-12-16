@@ -180,6 +180,9 @@ client.inject("target_function", "patch.c",
               elf="firmware.elf",
               patch_mode="trampoline",   # or "debugmon" / "direct"
               comp=-1)                   # -1 = auto-assign slot
+# Several functions share the name (static functions, C++ overloads)? The call
+# fails with "candidates" (addr/type/name/location); pick one by address:
+client.inject("blink_cb", "patch.c", elf="firmware.elf", target_addr=0x08005230)
 
 client.unpatch(comp=0)             # remove one slot
 client.unpatch(all=True)           # remove all patches
