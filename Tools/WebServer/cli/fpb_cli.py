@@ -163,6 +163,8 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin, DiagCommandsMixin):
         self._quiet = False
         # Set when a result with "success": false was printed; main() exits 1.
         self.had_failure = False
+        # URL of a local server that could not be reached (and not started)
+        self._unreachable_url: Optional[str] = None
 
         if plan is None:
             plan = self._legacy_kwargs_to_plan(
@@ -272,12 +274,14 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin, DiagCommandsMixin):
                 logging.info(f"Using WebServer proxy mode ({plan.server_url})")
             return
 
+        self._unreachable_url = plan.server_url
         if not plan.serial_port:
             return
         if plan.allow_launch:
             if self.verbose:
                 logging.info("WebServer not running, auto-launching...")
             if proxy.launch_server():
+                self._unreachable_url = None
                 self._attach_proxy(proxy, plan.serial_port, plan.baudrate)
                 if self.verbose:
                     logging.info(
@@ -289,6 +293,7 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin, DiagCommandsMixin):
             if self.verbose:
                 logging.warning("Auto-launch failed, falling back to direct mode")
             self._direct_connect(plan.serial_port, plan.baudrate)
+            self._unreachable_url = None
 
     def _connect_remote(self, plan: ConnectionPlan) -> None:
         proxy = ServerProxy(base_url=plan.server_url, token=plan.token)
@@ -403,7 +408,13 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin, DiagCommandsMixin):
     def _require_device(self) -> None:
         """Raise if no device connection (proxy or direct) is available."""
         if not self._proxy and not self._device_state.connected:
-
+            if self._unreachable_url:
+                raise FPBCLIError(
+                    f"No device connected: the FPBInject server at "
+                    f"{self._unreachable_url} is not reachable. Start "
+                    "fpbinject-server, check FPB_SERVER / -s, or use --port to "
+                    "let the CLI start one."
+                )
             raise FPBCLIError("No device connected. Use --port to specify serial port.")
 
     @staticmethod

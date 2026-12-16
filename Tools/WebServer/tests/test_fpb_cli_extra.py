@@ -690,5 +690,84 @@ class TestFailureExitCode(unittest.TestCase):
         cli.cleanup.assert_called_once_with()
 
 
+class TestServerUnreachableMessage(unittest.TestCase):
+    URL = "http://127.0.0.1:5999"
+
+    def _cli(self, plan, proxy):
+        with patch(f"{MOD}.ServerProxy", return_value=proxy):
+            cli = FPBCLI(plan=plan)
+        self.addCleanup(cli.cleanup)
+        return cli
+
+    def _plan(self, **kw):
+        base = dict(
+            mode=ConnectionMode.LOCAL_PROXY,
+            server_url=self.URL,
+            serial_port=None,
+            baudrate=115200,
+            allow_launch=False,
+            allow_direct_fallback=False,
+        )
+        base.update(kw)
+        return ConnectionPlan(**base)
+
+    def test_unreachable_server_is_named_in_the_error(self):
+        proxy = MagicMock()
+        proxy.is_server_running.return_value = False
+        cli = self._cli(self._plan(), proxy)
+        with self.assertRaises(FPBCLIError) as ctx:
+            cli._require_device()
+        msg = str(ctx.exception)
+        self.assertIn(self.URL, msg)
+        self.assertIn("not reachable", msg)
+        self.assertIn("No device connected", msg)
+
+    def test_offline_plan_keeps_the_port_hint(self):
+        cli = FPBCLI()
+        self.addCleanup(cli.cleanup)
+        with self.assertRaises(FPBCLIError) as ctx:
+            cli._require_device()
+        self.assertIn("Use --port", str(ctx.exception))
+        self.assertNotIn("not reachable", str(ctx.exception))
+
+    def test_server_up_without_device_is_not_reported_as_unreachable(self):
+        proxy = MagicMock()
+        proxy.is_server_running.return_value = True
+        proxy.is_device_connected.return_value = False
+        cli = self._cli(self._plan(), proxy)
+        self.assertIsNone(cli._unreachable_url)
+        cli._require_device()  # a proxy is attached: no error here
+
+    def test_launched_server_clears_the_flag(self):
+        proxy = MagicMock()
+        proxy.is_server_running.return_value = False
+        proxy.launch_server.return_value = True
+        proxy.is_device_connected.return_value = True
+        plan = self._plan(serial_port=PORT, allow_launch=True)
+        cli = self._cli(plan, proxy)
+        self.assertIsNone(cli._unreachable_url)
+
+    def test_direct_fallback_clears_the_flag(self):
+        proxy = MagicMock()
+        proxy.is_server_running.return_value = False
+        proxy.launch_server.return_value = False
+        plan = self._plan(
+            serial_port=PORT, allow_launch=True, allow_direct_fallback=True
+        )
+        with patch.object(FPBCLI, "_direct_connect"):
+            cli = self._cli(plan, proxy)
+        self.assertIsNone(cli._unreachable_url)
+
+    def test_failed_launch_without_fallback_still_names_the_server(self):
+        proxy = MagicMock()
+        proxy.is_server_running.return_value = False
+        proxy.launch_server.return_value = False
+        plan = self._plan(serial_port=PORT, allow_launch=True)
+        cli = self._cli(plan, proxy)
+        with self.assertRaises(FPBCLIError) as ctx:
+            cli._require_device()
+        self.assertIn(self.URL, str(ctx.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
