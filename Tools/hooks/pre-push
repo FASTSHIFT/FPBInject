@@ -1,0 +1,282 @@
+#!/usr/bin/env bash
+#
+# pre-push hook for FPBInject (local development)
+#
+# Runs the same checks as .github/workflows/ci.yml on the commit that is about
+# to be pushed, so a red CI run is seen before the push, not after it.
+#
+# The pushed commit (not the working tree) is checked out into a temporary git
+# worktree, so uncommitted edits cannot hide a failure and pushing another
+# branch (git push remote other:refs/for/dev) is checked correctly.
+#
+# Mirrors the CI jobs (job "lower" and "upper" run in parallel):
+#   commit-lint  Change-Id trailers, Conventional Commits subjects, file lines
+#   lower        cmake-format, Kconfig lint, clang-format, build_test.sh,
+#                firmware unit tests with 80% coverage
+#   upper        WebServer format + lint, backend tests (85% coverage),
+#                frontend tests (80% coverage)
+#
+# Like CI, nothing runs for a push that touches none of Source/ App/ Tools/
+# cmake/ CMakeLists.txt .github/workflows/ci.yml. Deleting a ref and pushing
+# tags are not checked. Pushes to Gerrit (refs/for/*) skip the Change-Id check,
+# as Gerrit needs those trailers.
+#
+# A check whose tool is missing is skipped with a notice (like pre-commit).
+#
+# Bypass:  git push --no-verify     or     FPB_SKIP_PREPUSH=1 git push
+#
+# Installed by Tools/hooks/install.sh (which points core.hooksPath here).
+set -u
+
+if [ "${FPB_SKIP_PREPUSH:-0}" = "1" ]; then
+    echo "[pre-push] skipped (FPB_SKIP_PREPUSH=1)"
+    exit 0
+fi
+
+REMOTE_NAME="${1:-}"
+ROOT="$(git rev-parse --show-toplevel)"
+# git may export these to a hook; they would point every git call made inside
+# the temporary worktree back at this repository.
+unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_PREFIX
+
+ZERO=0000000000000000000000000000000000000000
+EMPTY_TREE=4b825dc642cb6eb9a060e54bf8d69288fbcf9904
+CI_PATHS='^(Source|App|Tools|cmake)/|^CMakeLists\.txt$|^\.github/workflows/ci\.yml$'
+
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+BLUE='\033[0;34m'
+NC='\033[0m'
+note() { echo -e "${BLUE}[pre-push]${NC} $*"; }
+skip() { echo -e "${YELLOW}[pre-push] skip:${NC} $*"; }
+fail() { echo -e "${RED}[pre-push] FAIL:${NC} $*"; }
+
+TMP=""
+KEEP_LOGS=0
+declare -A WT_OF # sha -> worktree path
+declare -A RC_OF # sha -> result of the test groups
+PIDS=()
+
+cleanup() {
+    local p wt
+    for p in "${PIDS[@]:-}"; do
+        # Each group is its own process group (set -m below): stop its children too.
+        [ -n "$p" ] && kill -TERM -- "-$p" 2>/dev/null
+    done
+    for wt in "${WT_OF[@]:-}"; do
+        [ -n "$wt" ] && git -C "$ROOT" worktree remove --force "$wt" >/dev/null 2>&1
+    done
+    git -C "$ROOT" worktree prune >/dev/null 2>&1
+    if [ -n "$TMP" ]; then
+        if [ "$KEEP_LOGS" = "1" ]; then
+            find "$TMP" -mindepth 1 -maxdepth 1 ! -name logs -exec rm -rf {} + 2>/dev/null
+        else
+            rm -rf "$TMP"
+        fi
+    fi
+}
+trap cleanup EXIT
+trap 'exit 130' INT TERM
+
+# ------------------------------------------------------------------
+# step <group> <name> <cmd...>   run in $DIR, log to $LOGS/<group>.log
+# ------------------------------------------------------------------
+step() {
+    local grp="$1" name="$2"
+    shift 2
+    local t0=$SECONDS
+    echo "[$grp] > $name"
+    {
+        echo "=== $name"
+        (cd "$DIR" && "$@")
+    } >>"$LOGS/$grp.log" 2>&1 </dev/null
+    local rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo -e "[$grp] ${GREEN}ok${NC}: $name ($((SECONDS - t0))s)"
+    else
+        echo -e "[$grp] ${RED}FAILED${NC}: $name ($((SECONDS - t0))s)"
+        echo "$name" >>"$LOGS/$grp.failed"
+    fi
+    return "$rc"
+}
+
+need() { # need <group> <name> <tool...>: 0 when every tool exists, else skip
+    local grp="$1" name="$2" t
+    shift 2
+    for t in "$@"; do
+        if ! command -v "$t" >/dev/null 2>&1; then
+            skip "[$grp] $name ($t not installed)"
+            return 1
+        fi
+    done
+    return 0
+}
+
+# --- the individual checks (run inside $DIR) ---
+c_kconfig() {
+    python3 Tools/kconfig_lint.py $(find . -name 'Kconfig*' -not -path '*/node_modules/*')
+}
+c_cformat() {
+    Tools/code_format.sh --check && git diff --quiet
+}
+c_fwtests() {
+    (cd App/tests && ./run_tests.sh coverage --threshold 80)
+}
+c_webformat() {
+    (cd Tools/WebServer && ./format.sh --check --lint) && git diff --quiet
+}
+c_backend() {
+    (cd Tools/WebServer && PYTHONPATH="$PYPATH" python3 tests/run_tests.py --coverage --target 85)
+}
+c_frontend() {
+    (cd Tools/WebServer && node tests/test_frontend.js --coverage --ci --threshold 80)
+}
+c_node_modules() {
+    # Reuse the checkout's node_modules when package.json is the same,
+    # otherwise install it as CI does (package-lock.json is not tracked).
+    local src="$ROOT/Tools/WebServer"
+    if [ -d "$src/node_modules" ] && cmp -s "$src/package.json" Tools/WebServer/package.json; then
+        ln -s "$src/node_modules" Tools/WebServer/node_modules
+    else
+        (cd Tools/WebServer && npm install)
+    fi
+}
+
+group_lower() {
+    need lower "cmake-format" cmake-format && { step lower "CMake format" Tools/cmake_format.sh --check || return 1; }
+    step lower "Kconfig lint" c_kconfig || return 1
+    need lower "C/C++ format" clang-format && { step lower "C/C++ format" c_cformat || return 1; }
+    need lower "build test" cmake gcc && { step lower "Build test (all configurations)" Tools/build_test.sh || return 1; }
+    need lower "firmware tests" lcov bc cmake gcc && { step lower "Firmware unit tests (coverage 80%)" c_fwtests || return 1; }
+    return 0
+}
+
+group_upper() {
+    need upper "WebServer format" black flake8 && { step upper "WebServer format + lint" c_webformat || return 1; }
+    step upper "Backend tests (coverage 85%)" c_backend || return 1
+    if need upper "frontend tests" node npm; then
+        step upper "Install Node.js dependencies" c_node_modules || return 1
+        step upper "Frontend tests (coverage 80%)" c_frontend || return 1
+    fi
+    return 0
+}
+
+# Print the first lines that explain a failure, and where the full log is.
+show_failure() {
+    local grp="$1" log="$LOGS/$1.log"
+    [ -s "$LOGS/$grp.failed" ] || return 0
+    fail "$grp: $(paste -sd, "$LOGS/$grp.failed")"
+    sed 's/\x1b\[[0-9;]*m//g' "$log" | tail -n 40 | sed 's/^/    | /'
+    echo "    full log: $log"
+}
+
+# ------------------------------------------------------------------
+# Work out what is pushed
+# ------------------------------------------------------------------
+ENTRIES=() # "sha|remote_ref|range"
+while read -r local_ref local_sha remote_ref remote_sha; do
+    [ -z "${local_sha:-}" ] && continue
+    [ "$local_sha" = "$ZERO" ] && continue # delete
+    case "$local_ref" in refs/tags/*) continue ;; esac
+
+    range="" base=""
+    if [ "$remote_sha" != "$ZERO" ] && git -C "$ROOT" cat-file -e "${remote_sha}^{commit}" 2>/dev/null; then
+        base="$remote_sha"
+        range="$remote_sha..$local_sha"
+    else
+        # New remote ref: everything the remote does not have yet.
+        oldest="$(git -C "$ROOT" rev-list --topo-order --reverse "$local_sha" --not --remotes="$REMOTE_NAME" | head -n1)"
+        [ -z "$oldest" ] && continue
+        if base="$(git -C "$ROOT" rev-parse -q --verify "${oldest}^" 2>/dev/null)"; then
+            range="$base..$local_sha"
+        else
+            base="$EMPTY_TREE"
+            range="$local_sha"
+        fi
+    fi
+    [ "$(git -C "$ROOT" rev-list --count "$range")" = "0" ] && continue
+
+    if ! git -C "$ROOT" diff --name-only "$base" "$local_sha" | grep -Eq "$CI_PATHS"; then
+        skip "$local_ref: no file under Source/ App/ Tools/ cmake/ changed (CI would not run)"
+        continue
+    fi
+    ENTRIES+=("$local_sha|$remote_ref|$range")
+done
+
+if [ "${#ENTRIES[@]}" -eq 0 ]; then
+    exit 0
+fi
+
+# Logs of earlier failed runs are kept for a few days only.
+find /tmp -maxdepth 1 -name 'fpb-prepush.*' -mtime +3 -exec rm -rf {} + 2>/dev/null
+TMP="$(mktemp -d /tmp/fpb-prepush.XXXXXX)"
+LOGS="$TMP/logs"
+mkdir -p "$LOGS"
+T_ALL=$SECONDS
+note "running the CI checks before the push (bypass: git push --no-verify)"
+
+for entry in "${ENTRIES[@]}"; do
+    IFS='|' read -r sha remote_ref range <<<"$entry"
+    short="$(git -C "$ROOT" rev-parse --short "$sha")"
+
+    if [ -z "${WT_OF[$sha]:-}" ]; then
+        wt="$TMP/wt-$short"
+        if ! git -C "$ROOT" worktree add --detach --quiet "$wt" "$sha" >"$LOGS/worktree.log" 2>&1; then
+            fail "cannot check out $short into a worktree"
+            cat "$LOGS/worktree.log"
+            KEEP_LOGS=1
+            exit 1
+        fi
+        WT_OF[$sha]="$wt"
+    fi
+    DIR="${WT_OF[$sha]}"
+    note "checking $short ($remote_ref, range $range)"
+
+    # ---- commit-lint (fast, so it goes first and stops the push early) ----
+    LINT_OK=1
+    case "$remote_ref" in
+        refs/for/*) skip "Change-Id check (Gerrit needs the trailers)" ;;
+        *) step lint "No Change-Id trailers" Tools/check_change_id.sh "$range" || LINT_OK=0 ;;
+    esac
+    step lint "Conventional Commits subjects" Tools/check_commit_msg.sh --range "$range" || LINT_OK=0
+    step lint "Source file line-count limit" python3 Tools/check_file_lines.py || LINT_OK=0
+    if [ "$LINT_OK" = "0" ]; then
+        KEEP_LOGS=1
+        show_failure lint
+        fail "push stopped by commit-lint ($short)"
+        exit 1
+    fi
+
+    # ---- lower + upper in parallel, once per commit ----
+    if [ -z "${RC_OF[$sha]:-}" ]; then
+        PYPATH="$TMP/pypath-$short"
+        mkdir -p "$PYPATH"
+        ln -s "$DIR/Tools/WebServer" "$PYPATH/fpbinject"
+        rm -f "$LOGS/lower.failed" "$LOGS/upper.failed"
+        set -m
+        group_lower &
+        PIDS+=($!)
+        P_LOWER=$!
+        group_upper &
+        PIDS+=($!)
+        P_UPPER=$!
+        set +m
+        wait "$P_LOWER"
+        R_LOWER=$?
+        wait "$P_UPPER"
+        R_UPPER=$?
+        PIDS=()
+        RC_OF[$sha]=$((R_LOWER + R_UPPER))
+        if [ "${RC_OF[$sha]}" -ne 0 ]; then
+            KEEP_LOGS=1
+            show_failure lower
+            show_failure upper
+            fail "CI checks failed for $short ($((SECONDS - T_ALL))s). Fix it, or push anyway with: git push --no-verify"
+            exit 1
+        fi
+    fi
+done
+
+echo -e "${GREEN}[pre-push] all CI checks passed ($((SECONDS - T_ALL))s)${NC}"
+exit 0

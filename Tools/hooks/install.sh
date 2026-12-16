@@ -9,12 +9,15 @@
 #      fully overrides .git/hooks, so the Gerrit symlink stops firing.
 #   2. Enables our fast pre-commit checks (format/lint on staged files) and a
 #      defensive commit-msg hook that strips any stray Change-Id trailer.
+#   3. Enables a pre-push hook that runs the CI checks (lint, build, firmware
+#      and WebServer tests) on the pushed commit before it leaves the machine.
 #
 # Usage:
 #   Tools/hooks/install.sh            # install (idempotent)
 #   Tools/hooks/install.sh --uninstall
 #
 # Bypass hooks for a single commit with:  git commit --no-verify
+# Bypass the pre-push checks with:        git push --no-verify  (or FPB_SKIP_PREPUSH=1)
 
 set -euo pipefail
 
@@ -48,7 +51,7 @@ echo -e "${BLUE}  FPBInject git hooks installer${NC}"
 echo -e "${BLUE}================================================${NC}"
 
 # Make hook files executable (git needs the exec bit).
-chmod +x "$SCRIPT_DIR/pre-commit" "$SCRIPT_DIR/commit-msg"
+chmod +x "$SCRIPT_DIR/pre-commit" "$SCRIPT_DIR/commit-msg" "$SCRIPT_DIR/pre-push"
 
 # Point git at our tracked hooks dir. Overrides the inherited Gerrit hook.
 git -C "$REPO_ROOT" config --local core.hooksPath "$HOOKS_REL"
@@ -59,7 +62,8 @@ git -C "$REPO_ROOT" config --local gerrit.createChangeId false
 
 echo -e "${GREEN}✓${NC} core.hooksPath -> ${HOOKS_REL}"
 echo -e "${GREEN}✓${NC} gerrit.createChangeId -> false"
-echo -e "${GREEN}✓${NC} hooks enabled: pre-commit (fast format/lint), commit-msg (Change-Id stripper)"
+echo -e "${GREEN}✓${NC} hooks enabled: pre-commit (fast format/lint), commit-msg (Change-Id stripper), pre-push (full CI checks)"
 echo ""
 echo -e "Bypass for one commit:  ${YELLOW}git commit --no-verify${NC}"
+echo -e "Bypass for one push:    ${YELLOW}git push --no-verify${NC}"
 echo -e "Uninstall:              ${YELLOW}Tools/hooks/install.sh --uninstall${NC}"

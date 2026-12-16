@@ -303,10 +303,16 @@ Tools/hooks/install.sh
 - **`commit-msg`** —— 清除任何残留的 `Change-Id:` 尾注，并强制校验
   Conventional Commits 主题格式（`Tools/check_commit_msg.sh`，CI 也会跑）。
 
-重量级检查（多配置编译、单元测试、覆盖率）仍只在 CI 运行。
+- **`pre-push`** —— 对即将推送的提交跑 CI 同款检查（检出到临时 worktree，
+  所以未提交的修改和当前所在分支都不影响）：commit-lint、格式/lint、多配置
+  编译测试、固件单元测试（覆盖率 80%）、WebServer 后端（85%）与前端（80%）测试。
+  固件与 WebServer 两组并行运行。删除引用、推 tag、以及没改动 CI 关注路径的
+  推送会跳过；推 Gerrit（`refs/for/*`）时跳过 `Change-Id` 检查。失败时完整日志
+  保留在 `/tmp/fpb-prepush.*/logs`。
 
 ```bash
 git commit --no-verify         # 单次提交跳过钩子
+git push --no-verify           # 跳过 pre-push 的 CI（或 FPB_SKIP_PREPUSH=1）
 Tools/hooks/install.sh --uninstall
 ```
 

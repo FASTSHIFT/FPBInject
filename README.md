@@ -306,10 +306,18 @@ This points `core.hooksPath` at the tracked `Tools/hooks/` directory, which:
   Conventional Commits subject format (`Tools/check_commit_msg.sh`, also run in
   CI).
 
-Heavy checks (multi-config builds, unit tests, coverage) stay in CI only.
+- **`pre-push`** — runs the CI checks on the commit being pushed (checked out
+  into a temporary worktree, so uncommitted edits and the checked-out branch do
+  not matter): commit-lint, format/lint, the multi-config build test, firmware
+  unit tests (80% coverage), WebServer backend (85%) and frontend (80%) tests.
+  The firmware and WebServer groups run in parallel. It skips deletes, tags and
+  pushes that touch nothing CI watches, and skips the `Change-Id` check for
+  Gerrit pushes (`refs/for/*`). Full logs of a failed run are kept under
+  `/tmp/fpb-prepush.*/logs`.
 
 ```bash
 git commit --no-verify         # bypass hooks for one commit
+git push --no-verify           # bypass the pre-push CI run (or FPB_SKIP_PREPUSH=1)
 Tools/hooks/install.sh --uninstall
 ```
 
