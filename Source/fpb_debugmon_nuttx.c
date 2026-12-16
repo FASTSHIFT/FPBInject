@@ -242,13 +242,23 @@ int fpb_debugmon_set_redirect(uint8_t comp_id, uint32_t original_addr, uint32_t 
         return -1;
     }
 
+    /* Strip Thumb bit */
+    uint32_t match_addr = original_addr & ~1UL;
+
+    /* A debugpoint is identified by type, address and size, so a second slot on the same address
+     * could not be removed on its own: clearing one would remove the other's debugpoint. Check
+     * before touching this slot, so a refused call changes nothing. */
+    for (int i = 0; i < FPB_DEBUGMON_MAX_REDIRECTS; i++) {
+        if (i != comp_id && g_debugmon_state.redirects[i].original_addr == match_addr) {
+            DBGMON_ERR("0x%08lX is already redirected by comp %d\n", (unsigned long)match_addr, i);
+            return -1;
+        }
+    }
+
     /* Clear existing redirect if any */
     if (g_debugmon_state.redirects[comp_id].original_addr != 0) {
         fpb_debugmon_clear_redirect(comp_id);
     }
-
-    /* Strip Thumb bit */
-    uint32_t match_addr = original_addr & ~1UL;
 
     /* Store redirect info */
     g_debugmon_state.redirects[comp_id].original_addr = match_addr;

@@ -359,18 +359,33 @@ static void test_nuttx_debugmon_callback_no_breakpoint(void) {
     teardown_nuttx_debugmon();
 }
 
-/* A debugpoint that outlives its redirect entry must not move the PC */
-static void test_nuttx_debugmon_callback_ignores_cleared_redirect(void) {
+/* A second slot on an address that is already redirected is refused. Debugpoints are keyed by
+ * address, so clearing one of two would remove the other's debugpoint as well. */
+static void test_nuttx_debugmon_refuses_second_redirect_on_same_address(void) {
     setup_nuttx_debugmon();
     fpb_debugmon_init();
-    /* Two comparators on one address. Clearing comp 0 removes the first debugpoint at that
-     * address (that of comp 1) and leaves the one whose redirect entry was just cleared. */
-    fpb_debugmon_set_redirect(1, 0x08001000, 0x08002001);
-    fpb_debugmon_set_redirect(0, 0x08001000, 0x08003001);
-    TEST_ASSERT_EQUAL(0, fpb_debugmon_clear_redirect(0));
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_set_redirect(1, 0x08001000, 0x08002001));
+    TEST_ASSERT_EQUAL(-1, fpb_debugmon_set_redirect(0, 0x08001000, 0x08003001));
+    TEST_ASSERT_EQUAL(-1, fpb_debugmon_set_redirect(0, 0x08001001, 0x08003001)); /* Thumb bit is ignored */
+    /* The refused call changed nothing: one debugpoint, still redirecting to comp 1's target */
     TEST_ASSERT_EQUAL(1, nuttx_mock_get_debugpoint_count());
+    TEST_ASSERT_EQUAL_HEX(0x08002001, fpb_debugmon_get_redirect(0x08001000));
     TEST_ASSERT_EQUAL(0, nuttx_mock_trigger_breakpoint(0x08001000));
-    TEST_ASSERT_EQUAL_HEX(0x08001000, nuttx_mock_get_pc());
+    TEST_ASSERT_EQUAL_HEX(0x08002001, nuttx_mock_get_pc());
+    /* Once comp 1 is cleared, comp 0 can take the address */
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_clear_redirect(1));
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_set_redirect(0, 0x08001000, 0x08003001));
+    TEST_ASSERT_EQUAL_HEX(0x08003001, fpb_debugmon_get_redirect(0x08001000));
+    teardown_nuttx_debugmon();
+}
+/* Setting the same slot again, also on the same address, replaces its redirect */
+static void test_nuttx_debugmon_same_slot_can_be_set_again(void) {
+    setup_nuttx_debugmon();
+    fpb_debugmon_init();
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_set_redirect(0, 0x08001000, 0x08002001));
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_set_redirect(0, 0x08001000, 0x08003001));
+    TEST_ASSERT_EQUAL(1, nuttx_mock_get_debugpoint_count());
+    TEST_ASSERT_EQUAL_HEX(0x08003001, fpb_debugmon_get_redirect(0x08001000));
     teardown_nuttx_debugmon();
 }
 static void test_nuttx_debugmon_callback_without_register_context(void) {
@@ -463,7 +478,8 @@ void run_fpb_debugmon_nuttx_tests(void) {
     RUN_TEST(test_nuttx_debugmon_callback_triggers);
     RUN_TEST(test_nuttx_debugmon_callback_with_thumb_bit);
     RUN_TEST(test_nuttx_debugmon_callback_no_breakpoint);
-    RUN_TEST(test_nuttx_debugmon_callback_ignores_cleared_redirect);
+    RUN_TEST(test_nuttx_debugmon_refuses_second_redirect_on_same_address);
+    RUN_TEST(test_nuttx_debugmon_same_slot_can_be_set_again);
     RUN_TEST(test_nuttx_debugmon_callback_without_register_context);
     TEST_SUITE_END();
 
