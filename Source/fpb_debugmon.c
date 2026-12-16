@@ -173,10 +173,8 @@ int fpb_debugmon_init(void) {
      * It has a priority of -1 (higher than all configurable exceptions).
      */
 
-    /* Clear all FPB comparators */
-    for (uint8_t i = 0; i < g_debugmon_state.num_comp; i++) {
-        FPB_COMP(i) = 0;
-    }
+    /* Leave the comparators alone: a remap or trampoline patch set earlier owns some of them,
+     * and the comparators of this module are written by fpb_debugmon_set_redirect(). */
 
     /* Enable FPB */
     FPB_CTRL = FPB_CTRL_KEY | FPB_CTRL_ENABLE;

@@ -46,6 +46,16 @@ static void test_debugmon_init_no_fpb(void) {
     fpb_mock_reset();
 }
 
+/* A remap or trampoline patch set before the first DebugMonitor patch must survive the init */
+static void test_debugmon_init_keeps_other_comparators(void) {
+    setup_debugmon();
+    mock_fpb_comp[3] = 0x08004001; /* a comparator in use by another patch mode */
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_init());
+    TEST_ASSERT_EQUAL_HEX(0x08004001, mock_fpb_comp[3]);
+    TEST_ASSERT_EQUAL(0, fpb_debugmon_set_redirect(0, 0x08001000, 0x20001000));
+    TEST_ASSERT_EQUAL_HEX(0x08004001, mock_fpb_comp[3]);
+    teardown_debugmon();
+}
 static void test_debugmon_init_clamps_comparator_count(void) {
     fpb_mock_configure(10, 0); /* more comparators than the driver can redirect */
     TEST_ASSERT_EQUAL(0, fpb_debugmon_init());
@@ -340,6 +350,7 @@ void run_fpb_debugmon_tests(void) {
     TEST_SUITE_BEGIN("fpb_debugmon - Initialization");
     RUN_TEST(test_debugmon_init_success);
     RUN_TEST(test_debugmon_init_no_fpb);
+    RUN_TEST(test_debugmon_init_keeps_other_comparators);
     RUN_TEST(test_debugmon_init_clamps_comparator_count);
     RUN_TEST(test_debugmon_init_enables_monitor);
     RUN_TEST(test_debugmon_init_idempotent);
