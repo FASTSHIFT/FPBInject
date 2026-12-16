@@ -209,8 +209,7 @@ module.exports = function (w) {
       setFetchResponse('/api/watch_expr/list', { success: true, watches: [] });
       await w.watchDerefField('1.1', '0x20001000', 'int *');
       const body = JSON.parse(postsTo('/api/watch_expr/add')[0].options.body);
-      assertTrue(body.expr.startsWith('*(int *)'));
-      assertTrue(body.expr.endsWith('0x20001000'));
+      assertEqual(body.expr, '*(int *)0x20001000');
     });
 
     it('watchRenderAll renders cached entries and evaluates the others', async () => {

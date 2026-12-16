@@ -397,7 +397,7 @@ async function watchDerefField(nodeId, addr, typeName) {
   const result = await watchDeref(addr, typeName);
   if (result.success) {
     // Add as new watch expression
-    const expr = `*(${typeName.replace(' *', ' *)')})${addr}`;
+    const expr = `*(${typeName})${addr}`;
     await watchAdd(expr);
     await watchRenderAll();
   } else {
