@@ -192,6 +192,16 @@ function isTransferStream(response) {
 }
 
 /**
+ * Forget the abort controller of a finished transfer. A newer transfer keeps its own.
+ * @param {AbortController} controller - Controller the finished transfer used
+ */
+function releaseTransferController(controller) {
+  if (transferAbortController === controller) {
+    transferAbortController = null;
+  }
+}
+
+/**
  * Upload file to device with progress and cancel support
  * @param {File} file - File object to upload
  * @param {string} remotePath - Destination path on device
@@ -200,7 +210,8 @@ function isTransferStream(response) {
  */
 async function uploadFileToDevice(file, remotePath, onProgress) {
   // Create abort controller for cancellation
-  transferAbortController = new AbortController();
+  const controller = new AbortController();
+  transferAbortController = controller;
 
   return new Promise((resolve, reject) => {
     const formData = new FormData();
@@ -210,11 +221,11 @@ async function uploadFileToDevice(file, remotePath, onProgress) {
     fetch('/api/transfer/upload', {
       method: 'POST',
       body: formData,
-      signal: transferAbortController.signal,
+      signal: controller.signal,
     })
       .then(async (response) => {
         if (!isTransferStream(response)) {
-          transferAbortController = null;
+          releaseTransferController(controller);
           resolve(await readTransferRefusal(response));
           return;
         }
@@ -222,9 +233,23 @@ async function uploadFileToDevice(file, remotePath, onProgress) {
         const decoder = new TextDecoder();
         const splitter = createLineSplitter();
 
+        // A failed read, including the one that follows an abort, ends the transfer
+        function onStreamError(e) {
+          releaseTransferController(controller);
+          if (e && e.name === 'AbortError') {
+            resolve({
+              success: false,
+              error: 'Transfer cancelled',
+              cancelled: true,
+            });
+          } else {
+            reject(e);
+          }
+        }
+
         function processStream() {
           // Check for abort
-          if (transferAbortController.signal.aborted) {
+          if (controller.signal.aborted) {
             resolve({
               success: false,
               error: 'Transfer cancelled',
@@ -233,58 +258,61 @@ async function uploadFileToDevice(file, remotePath, onProgress) {
             return;
           }
 
-          reader.read().then(({ done, value }) => {
-            if (done) {
-              resolve({ success: false, error: 'Stream ended unexpectedly' });
-              return;
-            }
+          reader
+            .read()
+            .then(({ done, value }) => {
+              if (done) {
+                resolve({ success: false, error: 'Stream ended unexpectedly' });
+                return;
+              }
 
-            const lines = splitter.push(
-              decoder.decode(value, { stream: true }),
-            );
+              const lines = splitter.push(
+                decoder.decode(value, { stream: true }),
+              );
 
-            for (const line of lines) {
-              if (line.startsWith('data: ')) {
-                try {
-                  const data = JSON.parse(line.slice(6));
-                  if (data.type === 'progress' && onProgress) {
-                    onProgress(
-                      data.uploaded,
-                      data.total,
-                      data.percent,
-                      data.speed,
-                      data.eta,
-                      data.stats,
-                    );
-                  } else if (data.type === 'log') {
-                    // Display transfer log in OUTPUT
-                    writeToOutput(data.message, 'warning');
-                  } else if (data.type === 'crc_warning') {
-                    // Show CRC warning popup
-                    showCrcWarning(data.message);
-                  } else if (data.type === 'result') {
-                    transferAbortController = null;
-                    // Show CRC error popup if applicable
-                    if (!data.success && data.crc_error) {
-                      showCrcError(data.error);
+              for (const line of lines) {
+                if (line.startsWith('data: ')) {
+                  try {
+                    const data = JSON.parse(line.slice(6));
+                    if (data.type === 'progress' && onProgress) {
+                      onProgress(
+                        data.uploaded,
+                        data.total,
+                        data.percent,
+                        data.speed,
+                        data.eta,
+                        data.stats,
+                      );
+                    } else if (data.type === 'log') {
+                      // Display transfer log in OUTPUT
+                      writeToOutput(data.message, 'warning');
+                    } else if (data.type === 'crc_warning') {
+                      // Show CRC warning popup
+                      showCrcWarning(data.message);
+                    } else if (data.type === 'result') {
+                      releaseTransferController(controller);
+                      // Show CRC error popup if applicable
+                      if (!data.success && data.crc_error) {
+                        showCrcError(data.error);
+                      }
+                      resolve(data);
+                      return;
                     }
-                    resolve(data);
-                    return;
+                  } catch (e) {
+                    // Ignore parse errors
                   }
-                } catch (e) {
-                  // Ignore parse errors
                 }
               }
-            }
 
-            processStream();
-          });
+              processStream();
+            })
+            .catch(onStreamError);
         }
 
         processStream();
       })
       .catch((e) => {
-        transferAbortController = null;
+        releaseTransferController(controller);
         if (e.name === 'AbortError') {
           resolve({
             success: false,
@@ -306,18 +334,19 @@ async function uploadFileToDevice(file, remotePath, onProgress) {
  */
 async function downloadFileFromDevice(remotePath, onProgress) {
   // Create abort controller for cancellation
-  transferAbortController = new AbortController();
+  const controller = new AbortController();
+  transferAbortController = controller;
 
   return new Promise((resolve, reject) => {
     fetch('/api/transfer/download', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ remote_path: remotePath }),
-      signal: transferAbortController.signal,
+      signal: controller.signal,
     })
       .then(async (response) => {
         if (!isTransferStream(response)) {
-          transferAbortController = null;
+          releaseTransferController(controller);
           resolve(await readTransferRefusal(response));
           return;
         }
@@ -325,9 +354,23 @@ async function downloadFileFromDevice(remotePath, onProgress) {
         const decoder = new TextDecoder();
         const splitter = createLineSplitter();
 
+        // A failed read, including the one that follows an abort, ends the transfer
+        function onStreamError(e) {
+          releaseTransferController(controller);
+          if (e && e.name === 'AbortError') {
+            resolve({
+              success: false,
+              error: 'Transfer cancelled',
+              cancelled: true,
+            });
+          } else {
+            reject(e);
+          }
+        }
+
         function processStream() {
           // Check for abort
-          if (transferAbortController.signal.aborted) {
+          if (controller.signal.aborted) {
             resolve({
               success: false,
               error: 'Transfer cancelled',
@@ -336,67 +379,70 @@ async function downloadFileFromDevice(remotePath, onProgress) {
             return;
           }
 
-          reader.read().then(({ done, value }) => {
-            if (done) {
-              resolve({ success: false, error: 'Stream ended unexpectedly' });
-              return;
-            }
+          reader
+            .read()
+            .then(({ done, value }) => {
+              if (done) {
+                resolve({ success: false, error: 'Stream ended unexpectedly' });
+                return;
+              }
 
-            const lines = splitter.push(
-              decoder.decode(value, { stream: true }),
-            );
+              const lines = splitter.push(
+                decoder.decode(value, { stream: true }),
+              );
 
-            for (const line of lines) {
-              if (line.startsWith('data: ')) {
-                try {
-                  const data = JSON.parse(line.slice(6));
-                  if (data.type === 'progress' && onProgress) {
-                    onProgress(
-                      data.downloaded,
-                      data.total,
-                      data.percent,
-                      data.speed,
-                      data.eta,
-                      data.stats,
-                    );
-                  } else if (data.type === 'log') {
-                    // Display transfer log in OUTPUT
-                    writeToOutput(data.message, 'warning');
-                  } else if (data.type === 'crc_warning') {
-                    // Show CRC warning popup
-                    showCrcWarning(data.message);
-                  } else if (data.type === 'result') {
-                    if (data.success && data.data) {
-                      // Decode base64 to blob
-                      const binary = atob(data.data);
-                      const bytes = new Uint8Array(binary.length);
-                      for (let i = 0; i < binary.length; i++) {
-                        bytes[i] = binary.charCodeAt(i);
+              for (const line of lines) {
+                if (line.startsWith('data: ')) {
+                  try {
+                    const data = JSON.parse(line.slice(6));
+                    if (data.type === 'progress' && onProgress) {
+                      onProgress(
+                        data.downloaded,
+                        data.total,
+                        data.percent,
+                        data.speed,
+                        data.eta,
+                        data.stats,
+                      );
+                    } else if (data.type === 'log') {
+                      // Display transfer log in OUTPUT
+                      writeToOutput(data.message, 'warning');
+                    } else if (data.type === 'crc_warning') {
+                      // Show CRC warning popup
+                      showCrcWarning(data.message);
+                    } else if (data.type === 'result') {
+                      if (data.success && data.data) {
+                        // Decode base64 to blob
+                        const binary = atob(data.data);
+                        const bytes = new Uint8Array(binary.length);
+                        for (let i = 0; i < binary.length; i++) {
+                          bytes[i] = binary.charCodeAt(i);
+                        }
+                        data.blob = new Blob([bytes]);
                       }
-                      data.blob = new Blob([bytes]);
+                      // Show CRC error popup if applicable
+                      if (!data.success && data.crc_error) {
+                        showCrcError(data.error);
+                      }
+                      releaseTransferController(controller);
+                      resolve(data);
+                      return;
                     }
-                    // Show CRC error popup if applicable
-                    if (!data.success && data.crc_error) {
-                      showCrcError(data.error);
-                    }
-                    transferAbortController = null;
-                    resolve(data);
-                    return;
+                  } catch (e) {
+                    // Ignore parse errors
                   }
-                } catch (e) {
-                  // Ignore parse errors
                 }
               }
-            }
 
-            processStream();
-          });
+              processStream();
+            })
+            .catch(onStreamError);
         }
 
         processStream();
       })
       .catch((e) => {
-        transferAbortController = null;
+        releaseTransferController(controller);
         if (e.name === 'AbortError') {
           resolve({
             success: false,
@@ -1706,7 +1752,10 @@ function hideTransferProgress() {
  * Cancel current transfer
  */
 async function cancelTransfer() {
-  if (transferAbortController) {
+  // The transfer can finish while the backend is told to cancel it, and that
+  // clears transferAbortController: keep the controller in a local variable.
+  const controller = transferAbortController;
+  if (controller) {
     // Notify backend to cancel
     try {
       await fetch('/api/transfer/cancel', { method: 'POST' });
@@ -1714,8 +1763,8 @@ async function cancelTransfer() {
       // Ignore errors
     }
 
-    transferAbortController.abort();
-    transferAbortController = null;
+    controller.abort();
+    releaseTransferController(controller);
     log.warn('Transfer cancelled');
     hideTransferProgress();
   }
