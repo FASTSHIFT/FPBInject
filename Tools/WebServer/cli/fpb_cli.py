@@ -82,6 +82,7 @@ from fpbinject.cli.connection_resolver import (  # noqa: E402,F401
 from fpbinject.cli.arg_parser import build_parser  # noqa: E402,F401
 from fpbinject.cli.commands_file_mem import FileMemCommandsMixin  # noqa: E402
 from fpbinject.cli.commands_exec import ExecCommandsMixin  # noqa: E402
+from fpbinject.cli.commands_diag import DiagCommandsMixin  # noqa: E402
 
 
 class DeviceState(DeviceStateBase):
@@ -113,7 +114,7 @@ class DeviceState(DeviceStateBase):
         self.connected = False
 
 
-class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin):
+class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin, DiagCommandsMixin):
     """Lightweight CLI wrapper for FPBInject.
 
     Operates in proxy mode whenever a WebServer is reachable: device
@@ -271,7 +272,6 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin):
 
         if not plan.serial_port:
             return
-
         if plan.allow_launch:
             if self.verbose:
                 logging.info("WebServer not running, auto-launching...")
@@ -359,6 +359,7 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin):
 
     def output_json(self, data: Dict[str, Any]) -> None:
         """Output result as JSON to stdout"""
+
         print(json.dumps(data, indent=2, ensure_ascii=False))
 
     def output_error(
@@ -399,6 +400,7 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin):
     def _require_device(self) -> None:
         """Raise if no device connection (proxy or direct) is available."""
         if not self._proxy and not self._device_state.connected:
+
             raise FPBCLIError("No device connected. Use --port to specify serial port.")
 
     @staticmethod
@@ -776,133 +778,6 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin):
             self.output_json(result)
         except Exception as e:
             self.output_error(f"Info failed: {str(e)}", e)
-
-    def test_serial(
-        self,
-        start_size: int = 16,
-        max_size: int = 4096,
-        timeout: float = 2.0,
-        trials: int = 8,
-        min_success_rate: float = 1.0,
-    ) -> None:
-        """Test serial throughput to find max single-transfer size."""
-        try:
-            if self._proxy:
-                self.output_json(
-                    self._proxy.test_serial(
-                        start_size, max_size, timeout, trials, min_success_rate
-                    )
-                )
-                return
-
-            self._require_device()
-            with self._fpb.fl_session():
-                out = self._fpb.test_serial_throughput(
-                    start_size=start_size,
-                    max_size=max_size,
-                    timeout=timeout,
-                    trials=trials,
-                    min_success_rate=min_success_rate,
-                )
-            self.output_json(out)
-        except Exception as e:
-            self.output_error(f"Serial test failed: {str(e)}", e)
-
-    @staticmethod
-    def _doctor_suggestions(result: dict) -> list:
-        """Turn a test-serial result into copy-paste tuning suggestions.
-
-        Returns a list of {reason, command, params} dicts. Pure/static so it
-        can be unit tested without a device.
-        """
-        suggestions = []
-        if not result or not result.get("success"):
-            return suggestions
-
-        # PC->device fragmentation needed (slow/lossy serial driver).
-        if result.get("fragment_needed"):
-            fsize = result.get("recommended_fragment_size", 64)
-            fdelay = result.get("recommended_fragment_delay", 0.005)
-            suggestions.append(
-                {
-                    "reason": "PC->device serial loss detected; fragment TX writes",
-                    "params": {
-                        "serial-tx-fragment-size": fsize,
-                        "serial-tx-fragment-delay": fdelay,
-                    },
-                    "command": (
-                        f"--serial-tx-fragment-size {fsize} "
-                        f"--serial-tx-fragment-delay {fdelay}"
-                    ),
-                }
-            )
-
-        # Recommended chunk sizes from the probe.
-        up = result.get("recommended_upload_chunk_size")
-        if up:
-            suggestions.append(
-                {
-                    "reason": "use the probed max reliable upload chunk size",
-                    "params": {"upload-chunk-size": up},
-                    "command": f"--upload-chunk-size {up}",
-                }
-            )
-        down = result.get("recommended_download_chunk_size")
-        if down:
-            suggestions.append(
-                {
-                    "reason": "use the probed max reliable download chunk size",
-                    "params": {"download-chunk-size": down},
-                    "command": f"--download-chunk-size {down}",
-                }
-            )
-        return suggestions
-
-    def doctor(
-        self,
-        start_size: int = 16,
-        max_size: int = 512,
-        timeout: float = 2.0,
-        trials: int = 8,
-    ) -> None:
-        """Diagnose serial reliability and print copy-paste tuning commands.
-
-        Runs the throughput probe, then translates its recommendations into
-        ready-to-use flags so a serial-loss situation has an obvious next step.
-        """
-        try:
-            if self._proxy:
-                result = self._proxy.test_serial(
-                    start_size, max_size, timeout, trials, 1.0
-                )
-            else:
-                self._require_device()
-                with self._fpb.fl_session():
-                    result = self._fpb.test_serial_throughput(
-                        start_size=start_size,
-                        max_size=max_size,
-                        timeout=timeout,
-                        trials=trials,
-                        min_success_rate=1.0,
-                    )
-
-            suggestions = self._doctor_suggestions(result)
-            combined = " ".join(s["command"] for s in suggestions).strip()
-            self.output_json(
-                {
-                    "success": bool(result.get("success")),
-                    "probe": result,
-                    "suggestions": suggestions,
-                    "apply_command": combined,
-                    "hint": (
-                        "re-run your transfer with: " + combined
-                        if combined
-                        else "serial looks healthy; no tuning needed"
-                    ),
-                }
-            )
-        except Exception as e:
-            self.output_error(f"doctor failed: {str(e)}", e)
 
     def serial_send(
         self, data: str, read_response: bool = True, timeout: float = 1.0
@@ -1481,6 +1356,7 @@ def main():
         elif args.command == "server-stop":
             port = args.server_port if args.server_port else DEFAULT_PORT
             cli.server_stop(port)
+
     except FPBCLIError as e:
         cli.output_error(str(e))
         sys.exit(e.exit_code)
