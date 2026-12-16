@@ -886,6 +886,36 @@ void test_file_libc_rdwr_open_variants(void) {
     TEST_ASSERT_STR_EQUAL("q", read_text_file(test_file_path));
     cleanup_file_test();
 }
+/* CREAT without TRUNC creates a missing file and keeps an existing one */
+void test_file_libc_creat_without_trunc_keeps_content(void) {
+    setup_file_test();
+    const fl_fs_ops_t* ops = fl_file_get_libc_ops();
+    char buf[8] = {0};
+    write_text_file(test_file_path, "abc");
+    void* fp = ops->open(test_file_path, FL_O_WRONLY | FL_O_CREAT, 0644);
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL(1, ops->write(fp, "X", 1));
+    ops->close(fp);
+    TEST_ASSERT_STR_EQUAL("Xbc", read_text_file(test_file_path));
+    fp = ops->open(test_file_path, FL_O_RDWR | FL_O_CREAT, 0644);
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL(3, ops->read(fp, buf, sizeof(buf)));
+    TEST_ASSERT_STR_EQUAL("Xbc", buf);
+    ops->close(fp);
+    /* a missing file is created, empty */
+    unlink(test_file_path);
+    fp = ops->open(test_file_path, FL_O_WRONLY | FL_O_CREAT, 0644);
+    TEST_ASSERT_NOT_NULL(fp);
+    TEST_ASSERT_EQUAL(2, ops->write(fp, "ok", 2));
+    ops->close(fp);
+    TEST_ASSERT_STR_EQUAL("ok", read_text_file(test_file_path));
+    /* TRUNC and APPEND keep their meaning */
+    fp = ops->open(test_file_path, FL_O_WRONLY | FL_O_CREAT | FL_O_TRUNC, 0644);
+    TEST_ASSERT_NOT_NULL(fp);
+    ops->close(fp);
+    TEST_ASSERT_STR_EQUAL("", read_text_file(test_file_path));
+    cleanup_file_test();
+}
 void test_file_libc_unknown_access_mode_is_read_only(void) {
     setup_file_test();
     const fl_fs_ops_t* ops = fl_file_get_libc_ops();
@@ -1059,6 +1089,7 @@ void run_file_tests(void) {
     TEST_SUITE_BEGIN("func_loader_file - libc backend");
     RUN_TEST(test_file_libc_wronly_keeps_existing_content);
     RUN_TEST(test_file_libc_rdwr_open_variants);
+    RUN_TEST(test_file_libc_creat_without_trunc_keeps_content);
     RUN_TEST(test_file_libc_unknown_access_mode_is_read_only);
     RUN_TEST(test_file_libc_null_handle);
     RUN_TEST(test_file_libc_fsync_open_file);

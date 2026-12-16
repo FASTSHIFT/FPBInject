@@ -81,6 +81,14 @@ static const char* fl_flags_to_mode(int flags) {
 static void* libc_open(const char* path, int flags, int mode) {
     (void)mode; /* mode not used in libc */
     const char* fmode = fl_flags_to_mode(flags);
+    /* fopen() has no "create but do not truncate" mode. For CREAT without TRUNC or APPEND open
+     * the existing file first, and only create it when it is not there. */
+    if ((flags & FL_O_CREAT) && !(flags & (FL_O_TRUNC | FL_O_APPEND)) && (flags & (FL_O_WRONLY | FL_O_RDWR))) {
+        void* fp = fopen(path, "r+b");
+        if (fp) {
+            return fp;
+        }
+    }
     return fopen(path, fmode);
 }
 
