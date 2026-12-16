@@ -637,5 +637,58 @@ class TestMainDispatch(unittest.TestCase):
         self.assertIn("Error: cannot attach", err.getvalue())
 
 
+class TestFailureExitCode(unittest.TestCase):
+    """A printed result with "success": false makes the process exit 1."""
+
+    def test_output_json_records_only_explicit_failures(self):
+        cli = FPBCLI()
+        self.addCleanup(cli.cleanup)
+        self.assertFalse(cli.had_failure)
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.output_json({"success": True})
+            cli.output_json({"entries": []})  # no "success" key
+            cli.output_json({"success": None})
+        self.assertFalse(cli.had_failure)
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.output_json({"success": False, "error": "x"})
+        self.assertTrue(cli.had_failure)
+
+    def test_output_error_counts_as_failure(self):
+        cli = FPBCLI()
+        self.addCleanup(cli.cleanup)
+        with contextlib.redirect_stdout(io.StringIO()):
+            cli.output_error("boom")
+        self.assertTrue(cli.had_failure)
+
+    def _run(self, argv, printed):
+        """Run main() with a real FPBCLI whose file-stat prints ``printed``."""
+        cli = FPBCLI()
+        self.addCleanup(cli.cleanup)
+        cli.file_stat = lambda path: cli.output_json(printed)
+        with patch("sys.argv", ["fpb_cli.py"] + argv):
+            with patch(f"{MOD}.FPBCLI", return_value=cli):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    main()
+
+    def test_failed_result_exits_1(self):
+        with self.assertRaises(SystemExit) as ctx:
+            self._run(["file-stat", "/data/x"], {"success": False, "error": "no"})
+        self.assertEqual(ctx.exception.code, 1)
+
+    def test_successful_result_returns_normally(self):
+        self._run(["file-stat", "/data/x"], {"success": True, "size": 3})
+
+    def test_cleanup_runs_when_exiting_on_failure(self):
+        cli = FPBCLI()
+        cli.file_stat = lambda path: cli.output_json({"success": False})
+        cli.cleanup = MagicMock()
+        with patch("sys.argv", ["fpb_cli.py", "file-stat", "/x"]):
+            with patch(f"{MOD}.FPBCLI", return_value=cli):
+                with contextlib.redirect_stdout(io.StringIO()):
+                    with self.assertRaises(SystemExit):
+                        main()
+        cli.cleanup.assert_called_once_with()
+
+
 if __name__ == "__main__":
     unittest.main()

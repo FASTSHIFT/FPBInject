@@ -130,7 +130,7 @@ The resolver runs through this list and stops at the first match:
 | Code | Meaning |
 |------|---------|
 | `0`  | Success |
-| `1`  | Runtime failure (connect / auth / IO / invalid flag combination / unresolvable handle) |
+| `1`  | Runtime failure (connect / auth / IO / invalid flag combination / unresolvable handle), or any command whose JSON result has `"success": false` |
 | `2`  | Multiple servers matched a handle or were discovered with no `-s` — disambiguate |
 
 ### Invalid flag combinations

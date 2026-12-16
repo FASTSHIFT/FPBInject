@@ -161,6 +161,8 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin, DiagCommandsMixin):
         self._port_lock = None
         # Suppress stderr transfer notices/progress (set from --quiet).
         self._quiet = False
+        # Set when a result with "success": false was printed; main() exits 1.
+        self.had_failure = False
 
         if plan is None:
             plan = self._legacy_kwargs_to_plan(
@@ -359,7 +361,8 @@ class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin, DiagCommandsMixin):
 
     def output_json(self, data: Dict[str, Any]) -> None:
         """Output result as JSON to stdout"""
-
+        if isinstance(data, dict) and data.get("success") is False:
+            self.had_failure = True
         print(json.dumps(data, indent=2, ensure_ascii=False))
 
     def output_error(
@@ -1356,7 +1359,9 @@ def main():
         elif args.command == "server-stop":
             port = args.server_port if args.server_port else DEFAULT_PORT
             cli.server_stop(port)
-
+        # A result with "success": false was printed: report it in the exit code
+        if cli.had_failure is True:
+            sys.exit(1)
     except FPBCLIError as e:
         cli.output_error(str(e))
         sys.exit(e.exit_code)
