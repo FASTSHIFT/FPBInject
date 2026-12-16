@@ -20,7 +20,7 @@ from fpbinject.core.elf_utils import get_memory_regions
 from fpbinject.core.gdb_bridge import GDBRSPBridge
 from fpbinject.core.gdb_session import GDBSession
 from fpbinject.core.state import ToolLogHandler
-from fpbinject.utils.net import get_port_owner, is_port_available, kill_port_owner
+from fpbinject.utils.net import get_port_owner, is_port_available
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +29,10 @@ _gdb_tool_log_handler = None
 
 # Default RSP port (0 = auto-assign)
 DEFAULT_RSP_PORT = 0
+
+# How many ports from external_gdb_port the external server tries when the
+# configured one is taken (e.g. by another FPBInject instance).
+EXTERNAL_GDB_PORT_TRIES = 16
 
 
 def start_gdb(state, read_memory_fn=None, write_memory_fn=None) -> bool:
@@ -170,6 +174,15 @@ def _apply_elf_memory_regions(bridge, elf_path):
         )
 
 
+def _log_port_in_use(port, first):
+    """Say who holds a GDB port. The holder is left alone: it may be another
+    FPBInject instance, OpenOCD or an IDE, and the caller moves to the next port."""
+    owner = get_port_owner(port)
+    who = f"{owner['name']} (PID {owner['pid']})" if owner else "an unknown process"
+    log = logger.warning if first else logger.debug
+    log(f"[ExtGDB] Port {port} is in use by {who}")
+
+
 def start_external_gdb_server(state, read_memory_fn=None, write_memory_fn=None) -> bool:
     """Start an external-facing GDB RSP Bridge for CLI/IDE connections.
 
@@ -210,33 +223,42 @@ def start_external_gdb_server(state, read_memory_fn=None, write_memory_fn=None) 
         logger.info("[ExtGDB] Using provided memory callbacks (may be offline stubs)")
 
     try:
-        if not is_port_available("127.0.0.1", port):
-            owner = get_port_owner(port)
-            if owner:
-                logger.error(f"❌ GDB server port {port} is already in use!")
-                logger.error(f"   Process: {owner['name']} (PID {owner['pid']})")
-                logger.error(f"   Command: {owner['cmdline']}")
-                logger.warning(f"   Killing stale process PID {owner['pid']}...")
-            else:
-                logger.error(f"❌ GDB server port {port} is in use by unknown process")
+        bridge = None
+        actual_port = None
+        for candidate in range(port, min(port + EXTERNAL_GDB_PORT_TRIES, 65536)):
+            if not is_port_available("127.0.0.1", candidate):
+                _log_port_in_use(candidate, first=(candidate == port))
+                continue
+            try:
+                bridge = GDBRSPBridge(
+                    read_memory_fn=read_memory_fn,
+                    write_memory_fn=write_memory_fn,
+                    listen_port=candidate,
+                    cache_line_size=getattr(
+                        device, "download_chunk_size", DEFAULT_DOWNLOAD_CHUNK_SIZE
+                    ),
+                )
+                _apply_elf_memory_regions(bridge, device.elf_path)
+                actual_port = bridge.start()
+                break
+            except OSError as e:
+                # Lost a race for the port between the check and the bind.
+                logger.warning(f"[ExtGDB] Cannot listen on port {candidate}: {e}")
+                if bridge is not None:
+                    bridge.stop()
+                bridge = None
 
-            if not kill_port_owner(port):
-                logger.error(f"   Failed to free port {port}. Options:")
-                if owner:
-                    logger.error(f"     kill {owner['pid']}")
-                logger.error("     Change port in config (external_gdb_port)")
-                return False
+        if bridge is None:
+            logger.error(
+                f"No free GDB server port in {port}-{port + EXTERNAL_GDB_PORT_TRIES - 1}. "
+                "Change the port in config (external_gdb_port)"
+            )
+            return False
 
-        bridge = GDBRSPBridge(
-            read_memory_fn=read_memory_fn,
-            write_memory_fn=write_memory_fn,
-            listen_port=port,
-            cache_line_size=getattr(
-                device, "download_chunk_size", DEFAULT_DOWNLOAD_CHUNK_SIZE
-            ),
-        )
-        _apply_elf_memory_regions(bridge, device.elf_path)
-        actual_port = bridge.start()
+        if actual_port != port:
+            logger.warning(
+                f"External GDB port {port} is in use, listening on {actual_port} instead"
+            )
         state.external_gdb_bridge = bridge
         logger.info(f"External GDB RSP server listening on port {actual_port}")
         return True

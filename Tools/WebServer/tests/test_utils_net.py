@@ -5,7 +5,6 @@ Tests for utils/net.py
 """
 
 import os
-import signal
 import socket
 import sys
 import unittest
@@ -14,10 +13,8 @@ from unittest.mock import MagicMock, patch
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from fpbinject.utils.net import (  # noqa: E402
-    check_and_free_port,
     get_port_owner,
     is_port_available,
-    kill_port_owner,
 )
 
 
@@ -77,75 +74,6 @@ class TestGetPortOwner(unittest.TestCase):
             s.close()
 
 
-class TestKillPortOwner(unittest.TestCase):
-    """Tests for kill_port_owner."""
-
-    def test_no_owner(self):
-        """Should return False when no process owns the port."""
-        self.assertFalse(kill_port_owner(59125))
-
-    def test_skip_own_pid(self):
-        """Should not kill our own process."""
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-        s.bind(("127.0.0.1", 0))
-        s.listen(1)
-        port = s.getsockname()[1]
-        try:
-            # kill_port_owner should skip our own PID
-            result = kill_port_owner(port)
-            self.assertFalse(result)
-        finally:
-            s.close()
-
-    @patch("fpbinject.utils.net.get_port_owner")
-    @patch("fpbinject.utils.net.os.kill")
-    def test_kill_stale_process(self, mock_kill, mock_owner):
-        """Should kill a stale process and return True."""
-        mock_owner.return_value = {
-            "pid": 99999,
-            "name": "python",
-            "cmdline": "python main.py",
-        }
-        # Simulate process dying after SIGTERM
-        mock_kill.side_effect = [None, OSError("No such process")]
-
-        result = kill_port_owner(12345, timeout=0.5)
-        self.assertTrue(result)
-        mock_kill.assert_any_call(99999, signal.SIGTERM)
-
-    @patch("fpbinject.utils.net.get_port_owner")
-    @patch("fpbinject.utils.net.os.kill")
-    def test_kill_fails(self, mock_kill, mock_owner):
-        """Should return False when kill raises OSError."""
-        mock_owner.return_value = {"pid": 99999, "name": "x", "cmdline": "x"}
-        mock_kill.side_effect = OSError("Operation not permitted")
-
-        result = kill_port_owner(12345)
-        self.assertFalse(result)
-
-
-class TestCheckAndFreePort(unittest.TestCase):
-    """Tests for check_and_free_port."""
-
-    def test_available_port(self):
-        """Should return True immediately for a free port."""
-        self.assertTrue(check_and_free_port("127.0.0.1", 59126))
-
-    @patch("fpbinject.utils.net.kill_port_owner", return_value=True)
-    @patch("fpbinject.utils.net.is_port_available", return_value=False)
-    def test_occupied_then_freed(self, mock_avail, mock_kill):
-        """Should try to kill and return True on success."""
-        self.assertTrue(check_and_free_port("127.0.0.1", 12345))
-        mock_kill.assert_called_once_with(12345)
-
-    @patch("fpbinject.utils.net.kill_port_owner", return_value=False)
-    @patch("fpbinject.utils.net.is_port_available", return_value=False)
-    def test_occupied_kill_fails(self, mock_avail, mock_kill):
-        """Should return False when kill fails."""
-        self.assertFalse(check_and_free_port("127.0.0.1", 12345))
-
-
 class TestGDBPortConflict(unittest.TestCase):
     """Integration test: GDB server port conflict detection."""
 
@@ -175,57 +103,114 @@ class TestGDBPortConflict(unittest.TestCase):
                 self.assertTrue(result)
                 mock_check.assert_called_once_with("127.0.0.1", 3333)
 
-    def test_gdb_manager_rejects_occupied_port(self):
-        """start_external_gdb_server should fail with detailed info if port can't be freed."""
-        with patch("fpbinject.core.gdb_manager.is_port_available", return_value=False):
-            with patch(
+    @staticmethod
+    def _state(port):
+        state = MagicMock()
+        state.device.external_gdb_port = port
+        state.device.elf_path = None
+        state.device.download_chunk_size = 1024
+        state.external_gdb_bridge = None
+        return state
+
+    def test_busy_port_moves_to_next_and_kills_nobody(self):
+        """A busy port is left alone: the server listens on the next free one."""
+        from fpbinject.core.gdb_manager import start_external_gdb_server
+
+        free = {3334}
+        with (
+            patch(
+                "fpbinject.core.gdb_manager.is_port_available",
+                side_effect=lambda host, port: port in free,
+            ),
+            patch(
                 "fpbinject.core.gdb_manager.get_port_owner",
-                return_value={
-                    "pid": 999,
-                    "name": "python",
-                    "cmdline": "python main.py",
-                },
-            ):
-                with patch(
-                    "fpbinject.core.gdb_manager.kill_port_owner", return_value=False
-                ):
-                    from fpbinject.core.gdb_manager import start_external_gdb_server
+                return_value={"pid": 999, "name": "openocd", "cmdline": "openocd"},
+            ),
+            patch("fpbinject.core.gdb_manager.GDBRSPBridge") as mock_bridge_cls,
+            patch("fpbinject.utils.net.os.kill") as mock_kill,
+        ):
+            mock_bridge_cls.return_value.start.return_value = 3334
+            state = self._state(3333)
+            self.assertTrue(start_external_gdb_server(state))
+            self.assertEqual(mock_bridge_cls.call_args.kwargs["listen_port"], 3334)
+            mock_kill.assert_not_called()
+            self.assertIs(state.external_gdb_bridge, mock_bridge_cls.return_value)
 
-                    state = MagicMock()
-                    state.device.external_gdb_port = 3333
-                    state.external_gdb_bridge = None
+    def test_all_ports_busy_fails(self):
+        """With no free port in the window the server is not started."""
+        from fpbinject.core.gdb_manager import (
+            EXTERNAL_GDB_PORT_TRIES,
+            start_external_gdb_server,
+        )
 
-                    result = start_external_gdb_server(state)
-                    self.assertFalse(result)
+        checked = []
 
-    def test_gdb_manager_kills_stale_and_starts(self):
-        """start_external_gdb_server should kill stale process and succeed."""
-        with patch("fpbinject.core.gdb_manager.is_port_available", return_value=False):
+        def busy(host, port):
+            checked.append(port)
+            return False
+
+        with patch("fpbinject.core.gdb_manager.is_port_available", side_effect=busy):
+            with patch("fpbinject.core.gdb_manager.get_port_owner", return_value=None):
+                with patch("fpbinject.core.gdb_manager.GDBRSPBridge") as mock_cls:
+                    state = self._state(3333)
+                    self.assertFalse(start_external_gdb_server(state))
+                    mock_cls.assert_not_called()
+                    self.assertIsNone(state.external_gdb_bridge)
+        self.assertEqual(checked, list(range(3333, 3333 + EXTERNAL_GDB_PORT_TRIES)))
+
+    def test_window_stops_at_65535(self):
+        """The search never goes past the last TCP port."""
+        from fpbinject.core.gdb_manager import start_external_gdb_server
+
+        checked = []
+
+        def busy(host, port):
+            checked.append(port)
+            return False
+
+        with patch("fpbinject.core.gdb_manager.is_port_available", side_effect=busy):
+            with patch("fpbinject.core.gdb_manager.get_port_owner", return_value=None):
+                self.assertFalse(start_external_gdb_server(self._state(65534)))
+        self.assertEqual(checked, [65534, 65535])
+
+    def test_bind_race_tries_next_port(self):
+        """If the bind fails after the check passed, the next port is used."""
+        from fpbinject.core.gdb_manager import start_external_gdb_server
+
+        first = MagicMock()
+        first.start.side_effect = OSError(98, "Address already in use")
+        second = MagicMock()
+        second.start.return_value = 3334
+        with patch("fpbinject.core.gdb_manager.is_port_available", return_value=True):
             with patch(
-                "fpbinject.core.gdb_manager.get_port_owner",
-                return_value={"pid": 888, "name": "python", "cmdline": "old"},
+                "fpbinject.core.gdb_manager.GDBRSPBridge", side_effect=[first, second]
             ):
-                with patch(
-                    "fpbinject.core.gdb_manager.kill_port_owner", return_value=True
-                ):
-                    with patch(
-                        "fpbinject.core.gdb_manager.GDBRSPBridge"
-                    ) as mock_bridge_cls:
-                        mock_bridge = MagicMock()
-                        mock_bridge.start.return_value = 3333
-                        mock_bridge.is_running = False
-                        mock_bridge_cls.return_value = mock_bridge
+                state = self._state(3333)
+                self.assertTrue(start_external_gdb_server(state))
+                first.stop.assert_called_once()
+                self.assertIs(state.external_gdb_bridge, second)
 
-                        from fpbinject.core.gdb_manager import start_external_gdb_server
+    def test_real_listener_survives(self):
+        """A real listener on the configured port keeps running and keeps its port."""
+        from fpbinject.core.gdb_manager import start_external_gdb_server
 
-                        state = MagicMock()
-                        state.device.external_gdb_port = 3333
-                        state.device.elf_path = None
-                        state.device.download_chunk_size = 1024
-                        state.external_gdb_bridge = None
-
-                        result = start_external_gdb_server(state)
-                        self.assertTrue(result)
+        holder = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        holder.bind(("127.0.0.1", 0))
+        holder.listen(1)
+        port = holder.getsockname()[1]
+        state = self._state(port)
+        try:
+            self.assertTrue(start_external_gdb_server(state))
+            bridge = state.external_gdb_bridge
+            self.assertNotEqual(bridge.port, port)
+            self.assertTrue(port < bridge.port < port + 16)
+            # The holder still accepts connections.
+            probe = socket.create_connection(("127.0.0.1", port), timeout=2)
+            probe.close()
+        finally:
+            if state.external_gdb_bridge:
+                state.external_gdb_bridge.stop()
+            holder.close()
 
 
 if __name__ == "__main__":

@@ -469,7 +469,7 @@ CONFIG_SCHEMA: List[ConfigItem] = [
         group=ConfigGroup.TOOLS,
         config_type=ConfigType.NUMBER,
         default=3333,
-        tooltip="TCP port for external GDB client connections (0 = disabled)",
+        tooltip="TCP port for external GDB client connections (0 = disabled). If it is in use, the next free port is used; the actual port is in the status.",
         min_value=0,
         max_value=65535,
         step=1,

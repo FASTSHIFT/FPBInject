@@ -9,10 +9,8 @@ Network utility functions for FPBInject.
 
 import logging
 import os
-import signal
 import socket
 import subprocess
-import time
 
 logger = logging.getLogger(__name__)
 
@@ -98,49 +96,3 @@ def get_port_owner(port):
         pass
 
     return None
-
-
-def kill_port_owner(port, timeout=1.0):
-    """Kill the process occupying a TCP port.
-
-    Args:
-        port: TCP port number
-        timeout: Max seconds to wait for process to exit
-
-    Returns:
-        True if the port was freed, False otherwise.
-    """
-    owner = get_port_owner(port)
-    if not owner:
-        return False
-
-    pid = owner["pid"]
-    if pid == os.getpid():
-        return False
-
-    logger.warning(f"Port {port} occupied by {owner['name']} (PID {pid}), killing...")
-    try:
-        os.kill(pid, signal.SIGTERM)
-        deadline = time.monotonic() + timeout
-        while time.monotonic() < deadline:
-            try:
-                os.kill(pid, 0)
-            except OSError:
-                logger.info(f"Killed stale process PID {pid} on port {port}")
-                return True
-            time.sleep(0.1)
-        logger.error(f"PID {pid} did not exit within {timeout}s")
-        return False
-    except OSError as e:
-        logger.error(f"Failed to kill PID {pid}: {e}")
-        return False
-
-
-def check_and_free_port(host, port):
-    """Check if a TCP port is available; if not, kill the occupying process.
-
-    Returns True if the port is available (or was freed), False if still occupied.
-    """
-    if is_port_available(port, host):
-        return True
-    return kill_port_owner(port)

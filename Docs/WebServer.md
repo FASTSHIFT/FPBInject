@@ -83,7 +83,7 @@ saved to the config file. The main ones:
 | Inject | `patch_mode` (`trampoline`, `debugmon`, `direct`), `watch_dirs`, `auto_compile` |
 | Transfer | `upload_chunk_size`, `download_chunk_size`, `serial_tx_fragment_size`, `serial_tx_fragment_delay`, `transfer_max_retries`, `wakeup_shell_cnt` |
 | Logging | `log_file_enabled`, `log_file_path`, `log_file_append`, `log_file_timestamp`, `serial_echo_enabled` |
-| Tools | `ghidra_path`, `enable_decompile`, `external_gdb_port` (default 3333, 0 disables), `vserial_enable`, `vserial_symlink` |
+| Tools | `ghidra_path`, `enable_decompile`, `external_gdb_port` (default 3333, 0 disables; if the port is in use, the next free one up to +15 is used and the process holding it is left alone), `vserial_enable`, `vserial_symlink` |
 | UI | `ui_theme`, `ui_language` |
 
 Serial connection settings (`port`, `baudrate`, `data_bits`, ...) live in the
