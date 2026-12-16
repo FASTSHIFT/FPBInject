@@ -134,6 +134,17 @@ class TestDescribeAddresses(ElfTestCase):
             where = elf_utils.describe_addresses(self.elf, [0x08004121, 0x08005231])
         self.assertEqual(where, {0x08005231: "/src/b.c:40"})
 
+    def test_every_form_of_unknown_location_is_left_out(self):
+        # older binutils print "??:0" or "??:?", newer ones ":?"
+        out = (
+            "0x1000\n??:0\n0x2000\n??:?\n0x3000\n:?\n0x4000\n?:?\n0x5000\n/src/c.c:7\n"
+        )
+        with patch("subprocess.run", return_value=Mock(stdout=out)):
+            where = elf_utils.describe_addresses(
+                self.elf, [0x1000, 0x2000, 0x3000, 0x4000, 0x5000]
+            )
+        self.assertEqual(where, {0x5000: "/src/c.c:7"})
+
     def test_failure_and_empty_input(self):
         self.assertEqual(elf_utils.describe_addresses(self.elf, []), {})
         with patch("subprocess.run", side_effect=OSError("no tool")):

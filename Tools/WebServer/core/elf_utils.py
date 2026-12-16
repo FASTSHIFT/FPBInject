@@ -350,7 +350,8 @@ def describe_addresses(
     # -a prints the address, then "file:line" for each address
     for i in range(0, len(lines) - 1, 2):
         location = lines[i + 1].strip()
-        if location and not location.startswith("??"):
+        # No debug info is "??:0" or "??:?" in older binutils, ":?" in newer ones
+        if location.rpartition(":")[0] not in ("", "?", "??"):
             try:
                 out[int(lines[i], 16)] = location
             except ValueError:
