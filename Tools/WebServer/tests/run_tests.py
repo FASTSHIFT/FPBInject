@@ -24,7 +24,7 @@ sys.path.insert(0, PARENT_DIR)
 sys.path.insert(0, SCRIPT_DIR)
 
 # Default coverage target
-DEFAULT_COVERAGE_TARGET = 90
+DEFAULT_COVERAGE_TARGET = 91
 
 
 def run_scan_chinese():
@@ -70,6 +70,28 @@ def run_tests(
     Returns:
         bool: Whether all tests passed
     """
+    # Coverage has to be running before the first fpbinject module is imported:
+    # a module imported earlier has its module-level statements (imports,
+    # definitions, constants) counted as never executed.
+    cov = None
+    if with_coverage:
+        try:
+            import coverage
+        except ImportError:
+            print("Error: Need to install coverage package")
+            print("Please run: pip install coverage")
+            sys.exit(1)
+        # Create coverage object
+        cov = coverage.Coverage(
+            source=[PARENT_DIR],
+            omit=[
+                "*/tests/*",
+                "*/__pycache__/*",
+                "*/static/*",
+                "*/templates/*",
+            ],
+        )
+        cov.start()
     # Use temporary config file for tests to avoid modifying the real config
     import fpbinject.core.state as state_module
 
@@ -78,28 +100,7 @@ def run_tests(
     original_config_file = state_module.CONFIG_FILE
     state_module.CONFIG_FILE = test_config_file
     print(f"Using test config file: {test_config_file}")
-
     try:
-        if with_coverage:
-            try:
-                import coverage
-            except ImportError:
-                print("Error: Need to install coverage package")
-                print("Please run: pip install coverage")
-                sys.exit(1)
-
-            # Create coverage object
-            cov = coverage.Coverage(
-                source=[PARENT_DIR],
-                omit=[
-                    "*/tests/*",
-                    "*/__pycache__/*",
-                    "*/static/*",
-                    "*/templates/*",
-                ],
-            )
-            cov.start()
-
         # Use pytest for real-time progress and per-test timing
         import pytest as _pytest
 

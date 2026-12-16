@@ -13,7 +13,7 @@
 #   commit-lint  Change-Id trailers, Conventional Commits subjects, file lines
 #   lower        cmake-format, Kconfig lint, clang-format, build_test.sh,
 #                firmware unit tests with 95% coverage
-#   upper        WebServer format + lint, backend tests (90% coverage),
+#   upper        WebServer format + lint, backend tests (91% coverage),
 #                frontend tests (92% coverage)
 #
 # Like CI, nothing runs for a push that touches none of Source/ App/ Tools/
@@ -127,7 +127,7 @@ c_webformat() {
     (cd Tools/WebServer && ./format.sh --check --lint) && git diff --quiet
 }
 c_backend() {
-    (cd Tools/WebServer && PYTHONPATH="$PYPATH" python3 tests/run_tests.py --coverage --target 90)
+    (cd Tools/WebServer && PYTHONPATH="$PYPATH" python3 tests/run_tests.py --coverage --target 91)
 }
 c_frontend() {
     (cd Tools/WebServer && node tests/test_frontend.js --coverage --ci --threshold 92)
@@ -154,7 +154,7 @@ group_lower() {
 
 group_upper() {
     need upper "WebServer format" black flake8 && { step upper "WebServer format + lint" c_webformat || return 1; }
-    step upper "Backend tests (coverage 90%)" c_backend || return 1
+    step upper "Backend tests (coverage 91%)" c_backend || return 1
     if need upper "frontend tests" node npm; then
         step upper "Install Node.js dependencies" c_node_modules || return 1
         step upper "Frontend tests (coverage 92%)" c_frontend || return 1

@@ -211,7 +211,7 @@ jobs:
         working-directory: Tools/WebServer
         run: |
           echo "🧪 Running backend Python tests..."
-          python tests/run_tests.py --coverage --html --target 90
+          python tests/run_tests.py --coverage --html --target 91
           echo "✅ Backend tests passed!"
 
       - name: Install Node.js dependencies
