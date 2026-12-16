@@ -3700,6 +3700,24 @@ void test_codec_base64_decode_rejects_non_ascii(void) {
     TEST_ASSERT_EQUAL(3, fl_base64_decode("QUJD", out, sizeof(out)));
     TEST_ASSERT_EQUAL_MEMORY("ABC", out, 3);
 }
+/* '=' is only valid as the last one or two characters of the input */
+void test_codec_base64_decode_rejects_bad_padding(void) {
+    uint8_t out[16];
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode("====", out, sizeof(out)));
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode("=QUJ", out, sizeof(out)));
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode("Q=QQ", out, sizeof(out)));
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode("QQ=Q", out, sizeof(out)));
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode("QQ==QQ==", out, sizeof(out)));
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode("QUI=QUJD", out, sizeof(out)));
+    TEST_ASSERT_EQUAL(-1, fl_base64_decode("QQ-=", out, sizeof(out)));
+    /* the valid forms still decode */
+    TEST_ASSERT_EQUAL(1, fl_base64_decode("QQ==", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_MEMORY("A", out, 1);
+    TEST_ASSERT_EQUAL(2, fl_base64_decode("QUI=", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_MEMORY("AB", out, 2);
+    TEST_ASSERT_EQUAL(5, fl_base64_decode("QUJDREU=", out, sizeof(out)));
+    TEST_ASSERT_EQUAL_MEMORY("ABCDE", out, 5);
+}
 void test_codec_base64_encode_rejects_bad_args(void) {
     char out[8];
     const uint8_t data[3] = {'A', 'B', 'C'};
@@ -3989,6 +4007,7 @@ void run_loader_tests(void) {
     TEST_SUITE_BEGIN("func_loader - Codec");
     RUN_TEST(test_codec_base64_decode_null_args);
     RUN_TEST(test_codec_base64_decode_rejects_non_ascii);
+    RUN_TEST(test_codec_base64_decode_rejects_bad_padding);
     RUN_TEST(test_codec_base64_encode_rejects_bad_args);
     RUN_TEST(test_codec_base64_encode_output_must_fit);
     TEST_SUITE_END();

@@ -114,7 +114,17 @@ ssize_t fl_base64_decode(const char* b64, uint8_t* out, size_t max) {
         uint8_t v2 = s_b64_dec[c2];
         uint8_t v3 = s_b64_dec[c3];
 
-        if (v0 == 255 || v1 == 255 || (v2 == 255 && v2 != 64) || (v3 == 255 && v3 != 64)) {
+        /* 64 stands for '=' and 255 for an invalid character. The first two characters of a group
+         * carry data. Padding is only valid at the end of the last group, and "=" after a data
+         * character in the third place needs another "=" in the fourth. */
+        const int last = (i + 4 == b64_len);
+        if (v0 >= 64 || v1 >= 64 || v2 == 255 || v3 == 255) {
+            return -1;
+        }
+        if (!last && (v2 == 64 || v3 == 64)) {
+            return -1;
+        }
+        if (v2 == 64 && v3 != 64) {
             return -1;
         }
 
