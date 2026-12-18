@@ -59,6 +59,10 @@ def find_frontend_api_calls(js_dir):
     api_calls = []
 
     for js_file in Path(js_dir).rglob("*.js"):
+        # static/js/webserial/ forwards these routes to the Python worker (the
+        # WebSerial build); it is not a caller of them. Vendored libs call nothing
+        if {"webserial", "lib"} & set(js_file.relative_to(js_dir).parts[:-1]):
+            continue
         with open(js_file, "r") as f:
             content = f.read()
 

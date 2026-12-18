@@ -710,5 +710,25 @@ window.i18nResources['en'] = {
       hello_unpatch_hint:
         'This is the complete FPB runtime code injection workflow — replace any function without reflashing!',
     },
+
+    // WebSerial (browser-only) build
+    webserial: {
+      pick_port: 'Add a serial port',
+      forget_port: 'Forget this port',
+      no_ports: 'No port yet, click + to add one',
+      open_elf: 'Open ELF',
+      close_elf: 'Close the ELF file',
+      no_elf: 'No ELF loaded',
+      elf_error: 'Cannot read the ELF file',
+      no_inject:
+        'Code injection needs the FPBInject server (compiler). The WebSerial build can view and edit memory only.',
+      badge_title:
+        'Browser-only build: the page talks to the serial port itself',
+      unsupported:
+        'This browser has no Web Serial API. Open the page in Chrome or Edge (version 137 or later) over HTTPS or localhost.',
+      starting:
+        'Starting the FPBInject backend in the browser (first visit downloads about 7 MB)...',
+      start_failed: 'The backend could not start in this browser',
+    },
   },
 };

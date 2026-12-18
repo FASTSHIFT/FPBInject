@@ -672,5 +672,23 @@ window.i18nResources['zh-TW'] = {
       hello_unpatch_hint:
         '這就是 FPB 執行時程式碼注入的完整流程 — 無需重新燒錄即可替換任意函式！',
     },
+
+    // WebSerial 純前端版
+    webserial: {
+      pick_port: '新增序列埠',
+      forget_port: '移除此序列埠',
+      no_ports: '尚無序列埠，按 + 新增',
+      open_elf: '開啟 ELF',
+      close_elf: '關閉 ELF 檔案',
+      no_elf: '未載入 ELF',
+      elf_error: '無法讀取 ELF 檔案',
+      no_inject:
+        '程式碼注入需要 FPBInject 伺服端（編譯器）。WebSerial 版只能檢視和修改記憶體。',
+      badge_title: '純前端版：頁面直接存取序列埠',
+      unsupported:
+        '此瀏覽器不支援 Web Serial。請用 Chrome 或 Edge（137 以上）透過 HTTPS 或 localhost 開啟。',
+      starting: '正在瀏覽器中啟動 FPBInject 後端（首次造訪約下載 7 MB）...',
+      start_failed: '後端無法在此瀏覽器中啟動',
+    },
   },
 };

@@ -1596,6 +1596,7 @@ class TestUnreferencedTranslations(unittest.TestCase):
         os.path.join(BASE_DIR, "static", "js", "core"),
         os.path.join(BASE_DIR, "static", "js", "features"),
         os.path.join(BASE_DIR, "static", "js", "ui"),
+        os.path.join(BASE_DIR, "static", "js", "webserial"),
         os.path.join(BASE_DIR, "static", "js"),
     ]
     HTML_DIR = os.path.join(TEMPLATES_DIR, "partials")

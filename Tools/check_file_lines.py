@@ -36,6 +36,7 @@ EXEMPT_FRAGMENTS = (
     "app/tests/",
     "/argparse/",  # vendored C argparse
     "/build/",
+    "/dist/",  # build output (static_build.py copies the static tree here)
     "/node_modules/",
     "/__pycache__/",
     "static/js/lib/",  # vendored JS libs
