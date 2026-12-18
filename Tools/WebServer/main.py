@@ -64,7 +64,6 @@ _bootstrap_fpbinject_package()
 # Imports below intentionally follow the bootstrap so that direct execution
 # (./main.py) can register the fpbinject package first; hence the E402 noqa.
 from flask import Flask  # noqa: E402
-from flask_cors import CORS  # noqa: E402
 
 from fpbinject.routes import register_routes  # noqa: E402
 from fpbinject.core.state import state  # noqa: E402
@@ -206,7 +205,10 @@ def create_app(auth_token=None):
         template_folder=os.path.join(_PKG_DIR, "templates"),
         static_folder=os.path.join(_PKG_DIR, "static"),
     )
-    CORS(app)
+    # Keep web pages out of the API (Host / Origin); no CORS on purpose.
+    from fpbinject.app.guard import init_request_guard
+
+    init_request_guard(app)
 
     if auth_token:
         from fpbinject.app.middleware import init_auth

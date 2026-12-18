@@ -53,11 +53,13 @@ class TestCreateApp(unittest.TestCase):
         self.assertIsNotNone(app)
         self.assertEqual(app.name, "fpbinject")
 
-    def test_create_app_has_cors(self):
-        """Test that CORS is enabled"""
+    def test_create_app_has_no_cors(self):
+        """No origin gets Access-Control-Allow-Origin (see test_guard.py)"""
         app = main.create_app()
-        # CORS adds after_request handler
-        self.assertIsNotNone(app)
+        resp = app.test_client().get(
+            "/api/status", headers={"Origin": "http://evil.example"}
+        )
+        self.assertNotIn("Access-Control-Allow-Origin", resp.headers)
 
     def test_create_app_has_routes(self):
         """Test that routes are registered"""

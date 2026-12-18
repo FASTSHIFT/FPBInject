@@ -793,7 +793,7 @@ exec 能在设备上执行任意 shell 命令，但它**没有带来新的访问
 
 1. **固件侧没有独立开关**：去掉 `FL_USE_EXEC` 之后，只要固件打开了 `CONFIG_SYSTEM_SYSTEM`，exec 就是可用的。不想暴露 exec 的产品，需要关闭 `CONFIG_SYSTEM_SYSTEM`，或者在 port 层不挂 `exec_cb`。这一点需要产品配置侧知晓。
 2. **WebServer 鉴权**：`app/middleware.py` 的全局 `before_request` 对非本机请求要求 token，**本机请求(localhost)免鉴权**。WebServer 默认监听 `0.0.0.0:5500`，因此远程调用 exec 依赖这个 token 机制。实现时需确认新路由没有被白名单绕过。
-3. **本机免鉴权与 CORS**：这是整个 WebServer 的既有特性，与 exec 无关：任何本机进程都能调用所有接口；WebServer 对所有来源开启了 CORS（`CORS(app)`），浏览器里的网页也可能从用户本机向它发请求并被当作 localhost 免鉴权。路由要求 `Content-Type: application/json` 只能挡住普通的跨站表单，不是访问控制。如果要收紧，应当对整个 WebServer 做（例如限制 CORS 来源），而不是只限制 exec。
+3. **本机免鉴权**：这是整个 WebServer 的既有特性，与 exec 无关：任何本机进程都能调用所有接口。浏览器里的网页不能：WebServer 不启用 CORS，`app/guard.py` 还会拒绝跨来源的 `Origin`、`Sec-Fetch-Site` 以及回环请求里的非本机 `Host`（DNS rebinding）。路由要求 `Content-Type: application/json` 只是附带的一层。
 4. **没有上位机开关**：评审后决定不加“允许 exec”的配置项（曾设计过默认关闭的 `exec_enabled`，已删除）。固件侧也没有独立开关，所以只要固件开了 `CONFIG_SYSTEM_SYSTEM`、调用方能访问 WebServer，exec 就可用。想限制的话，靠关闭固件的 `CONFIG_SYSTEM_SYSTEM`、WebServer 的 token 鉴权，以及不把 WebServer 暴露到不可信的网络。
 5. **等待时间不设人为上限**：`timeout` 只受协议上界约束。一个很长的 `timeout` 会让该请求长期持有串口，期间其他串口操作会得到 `busy`。如果以后需要保护 WebServer，可以增加可配置的 `exec_max_timeout`（默认不限），不写进协议。
 6. **审计**：每次 exec 请求通过现有的 `tool_log` 记录命令文本和结果。

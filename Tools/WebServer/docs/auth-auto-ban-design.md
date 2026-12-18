@@ -568,23 +568,12 @@ CSP 策略说明：
 - `font-src 'self' https://cdn.jsdelivr.net` — 允许 jsdelivr CDN 字体（codicon woff2）
 - `worker-src 'self' blob: https://cdn.jsdelivr.net` — 允许 blob URL 和 CDN web worker（Ace 编辑器语法高亮 worker-c_cpp.js）
 
-#### 8.3.4 CORS 配置（⚠️ 待优化）
+#### 8.3.4 CORS 与跨站请求（已处理）
 
-当前 `main.py` 中 `CORS(app)` 不带参数，等同于 `Access-Control-Allow-Origin: *`。这意味着任何网页都可以跨域调用 API。
+`main.py` 不再启用 CORS，没有任何来源会得到 `Access-Control-Allow-Origin`。`app/guard.py` 在所有路由之前检查两件事：
 
-虽然有 token 认证保护，但如果用户浏览器中已有 cookie 认证，恶意网页可利用 cookie 发起跨域请求。新增的 CSP `connect-src 'self'` 在一定程度上缓解了这个问题（限制了页面自身的 fetch 目标），但无法阻止外部页面对本服务的跨域请求。
-
-建议后续将 CORS 收紧为仅允许本机来源：
-
-```python
-CORS(app, origins=[
-    "http://127.0.0.1:*",
-    "http://localhost:*",
-    f"http://{lan_ip}:{port}",
-])
-```
-
-此项未在本次修改中实施，因为需要修改 `main.py` 的 `create_app()` 签名，影响范围较大，建议单独 PR。
+- 来自本机回环地址的请求，`Host` 必须是 `localhost`、`127.0.0.1` 或 `[::1]`（挡 DNS rebinding）。反向代理等场景可用环境变量 `FPBINJECT_ALLOWED_HOSTS`（逗号分隔）追加。
+- 访问 `/api/` 或非 GET/HEAD 的请求，`Origin` 必须与 `Host` 相同，`Sec-Fetch-Site` 只能是 `same-origin` 或 `none`。CLI、SDK 和 curl 不发这两个头，不受影响。
 
 ### 8.4 修改文件清单
 

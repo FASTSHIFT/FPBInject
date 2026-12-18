@@ -577,9 +577,8 @@ def api_fpb_exec():
     elapsed_ms, error_code, error. ``success`` means the command ran and its
     result was verified; the command's own exit status is ``ret``.
     """
-    # Require a real JSON body. This only turns away plain cross-site <form> /
-    # text/plain posts; it is not an access control (the app enables CORS for
-    # every origin, and localhost callers skip token auth).
+    # Require a real JSON body. This only turns away plain <form> / text/plain
+    # posts; the access control is app/guard.py (Host and Origin checks).
     if not request.is_json:
         return _exec_error(
             "bad_request", "Content-Type must be application/json", status=415
