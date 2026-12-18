@@ -14,7 +14,9 @@ another tab must not be able to use that. Two checks run before any route:
   host (``localhost``, ``127.0.0.1``, ``[::1]``). A page on an attacker's
   domain that was re-pointed to 127.0.0.1 (DNS rebinding) still sends its
   own name in ``Host``. Extra names (a reverse proxy on the same machine)
-  can be added with ``FPBINJECT_ALLOWED_HOSTS`` (comma separated).
+  can be added with ``FPBINJECT_ALLOWED_HOSTS`` (comma separated); they are
+  also accepted as the ``Origin`` of a page, for proxies that rewrite
+  ``Host``.
 - Origin: a request to ``/api/`` or one that is not GET/HEAD must not come
   from another origin. Browsers add ``Origin`` to cross-origin fetch and to
   every POST, and ``Sec-Fetch-Site`` to everything. The CLI, the SDK and
@@ -43,10 +45,13 @@ _SAFE_METHODS = frozenset(("GET", "HEAD"))
 _SAME_SITE_VALUES = frozenset(("same-origin", "none"))
 
 
-def _allowed_hosts():
+def _extra_hosts():
     extra = os.environ.get("FPBINJECT_ALLOWED_HOSTS", "")
-    names = {h.strip().lower() for h in extra.split(",") if h.strip()}
-    return LOOPBACK_HOSTS | names
+    return {h.strip().lower() for h in extra.split(",") if h.strip()}
+
+
+def _allowed_hosts():
+    return LOOPBACK_HOSTS | _extra_hosts()
 
 
 def _hostname(host_header: str):
@@ -80,7 +85,9 @@ def _cross_origin() -> bool:
         except ValueError:
             return True
         if netloc != request.host.lower():
-            return True
+            # A proxy may rewrite Host; the names the user listed are theirs
+            if _hostname(origin.split("://", 1)[-1]) not in _extra_hosts():
+                return True
     site = request.headers.get("Sec-Fetch-Site")
     return site is not None and site.lower() not in _SAME_SITE_VALUES
 

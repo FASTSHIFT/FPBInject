@@ -45,6 +45,20 @@ class TestGuard(unittest.TestCase):
             self.assertNotEqual(self.get(host="proxy").status_code, 403)
             self.assertRefused(self.get(host="other.lan"))
 
+    def test_listed_host_is_accepted_as_origin(self):
+        # a proxy that rewrites Host to localhost: the page's origin is the
+        # public name, which the user listed
+        with patch.dict(os.environ, {"FPBINJECT_ALLOWED_HOSTS": "ide.example"}):
+            self.assertNotEqual(
+                self.post(Origin="https://ide.example").status_code, 403
+            )
+            self.assertRefused(self.post(Origin="https://evil.example"))
+            self.assertRefused(self.post(Origin="https://ide.example.evil.example"))
+
+    def test_loopback_names_are_not_trusted_as_origin(self):
+        # another local page (other port) is not the page this server serves
+        self.assertRefused(self.post(Origin="http://127.0.0.1:8080"))
+
     def test_foreign_host_not_checked_for_remote_peer(self):
         # token auth covers remote peers; the Host check is for the loopback one
         resp = self.client.get(
