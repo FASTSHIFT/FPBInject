@@ -207,19 +207,58 @@ def _merge_regions(
 
 # Symbols with the same name at different addresses, per ELF:
 # {elf_path: (mtime, {name: [{"addr", "nm_type", "name"}, ...]})}
+# Functions and data (variables, constants) are kept apart: a static
+# variable and a function may share a name without making either ambiguous.
 _ambiguous_cache: Dict[str, Tuple[float, Dict[str, List[dict]]]] = {}
+_ambiguous_data_cache: Dict[str, Tuple[float, Dict[str, List[dict]]]] = {}
+# Source files of data symbols, per ELF: {elf_path: (mtime, {addr: "file:line"})}
+_data_location_cache: Dict[str, Tuple[float, Dict[int, str]]] = {}
 
 
 def _note_candidate(
-    seen: Dict[str, Dict[int, dict]], key: str, addr: int, nm_type: str, full: str
+    seen: Dict[str, Dict[int, dict]],
+    key: str,
+    addr: int,
+    nm_type: str,
+    full: str,
+    seen_data: Optional[Dict[str, Dict[int, dict]]] = None,
 ) -> None:
-    """Remember a function symbol under ``key``, one entry per address."""
-    if _nm_type_to_category(nm_type) != "function":
+    """Remember a function (``seen``) or data symbol (``seen_data``) under
+    ``key``, one entry per address."""
+    category = _nm_type_to_category(nm_type)
+    if category == "function":
+        # Bit 0 of a Thumb function address is the mode bit, not the address
+        seen.setdefault(key, {}).setdefault(
+            addr & ~1, {"addr": addr, "nm_type": nm_type, "name": full}
+        )
+    elif category in ("variable", "const") and seen_data is not None:
+        seen_data.setdefault(key, {}).setdefault(
+            addr, {"addr": addr, "nm_type": nm_type, "name": full}
+        )
+
+
+def _store_candidates(
+    elf_path: str,
+    seen: Dict[str, Dict[int, dict]],
+    seen_data: Dict[str, Dict[int, dict]],
+) -> None:
+    """Keep the names with more than one address for get_symbol_candidates()."""
+
+    def several(groups):
+        return {
+            key: sorted(by_addr.values(), key=lambda c: c["addr"])
+            for key, by_addr in groups.items()
+            if len(by_addr) > 1
+        }
+
+    try:
+        mtime = os.path.getmtime(elf_path)
+    except OSError:
+        _ambiguous_cache.pop(elf_path, None)
+        _ambiguous_data_cache.pop(elf_path, None)
         return
-    # Bit 0 of a Thumb function address is the mode bit, not part of the address
-    seen.setdefault(key, {}).setdefault(
-        addr & ~1, {"addr": addr, "nm_type": nm_type, "name": full}
-    )
+    _ambiguous_cache[elf_path] = (mtime, several(seen))
+    _ambiguous_data_cache[elf_path] = (mtime, several(seen_data))
 
 
 def get_symbols(elf_path: str, toolchain_path: Optional[str] = None) -> Dict[str, dict]:
@@ -234,6 +273,7 @@ def get_symbols(elf_path: str, toolchain_path: Optional[str] = None) -> Dict[str
     """
     symbols: Dict[str, dict] = {}
     seen: Dict[str, Dict[int, dict]] = {}
+    seen_data: Dict[str, Dict[int, dict]] = {}
     try:
         nm_tool = get_tool_path("arm-none-eabi-nm", toolchain_path)
         env = get_subprocess_env(toolchain_path)
@@ -254,7 +294,7 @@ def get_symbols(elf_path: str, toolchain_path: Optional[str] = None) -> Dict[str
                     sym_type = _nm_type_to_category(parts[1])
                     name = parts[2]
                     symbols[name] = {"addr": addr, "sym_type": sym_type}
-                    _note_candidate(seen, name, addr, parts[1], name)
+                    _note_candidate(seen, name, addr, parts[1], name, seen_data)
                 except ValueError:
                     pass
 
@@ -284,43 +324,89 @@ def get_symbols(elf_path: str, toolchain_path: Optional[str] = None) -> Dict[str
                     pass
     except Exception as e:
         logger.error(f"Error reading symbols via nm: {e}")
-    ambiguous = {
-        key: sorted(by_addr.values(), key=lambda c: c["addr"])
-        for key, by_addr in seen.items()
-        if len(by_addr) > 1
-    }
-    try:
-        _ambiguous_cache[elf_path] = (os.path.getmtime(elf_path), ambiguous)
-    except OSError:
-        _ambiguous_cache.pop(elf_path, None)
+    _store_candidates(elf_path, seen, seen_data)
     return symbols
 
 
 def get_symbol_candidates(
-    elf_path: str, name: str, toolchain_path: Optional[str] = None
+    elf_path: str,
+    name: str,
+    toolchain_path: Optional[str] = None,
+    kind: str = "function",
 ) -> List[dict]:
-    """Return every function symbol called ``name`` when it is not unique.
+    """Return every function (or data) symbol called ``name`` when it is not
+    unique.
 
-    Two symbols are the same function when their addresses are equal, apart
-    from the Thumb bit. A name that has one function, or none, returns an
-    empty list, so a non-empty result means the name does not identify a
-    function.
+    ``kind`` is "function" (the default) or "data" (variables and
+    constants: static variables of the same name in different files). Two
+    function symbols are the same function when their addresses are equal,
+    apart from the Thumb bit. A name that has one symbol of that kind, or
+    none, returns an empty list, so a non-empty result means the name does
+    not identify one symbol.
 
     Returns:
-        [{"addr": int, "nm_type": "t" | "T" | "W" | ..., "name": str}, ...]
+        [{"addr": int, "nm_type": "t" | "T" | "b" | ..., "name": str}, ...]
         sorted by address.
     """
+    cache = _ambiguous_data_cache if kind == "data" else _ambiguous_cache
     try:
         mtime = os.path.getmtime(elf_path)
     except OSError:
         return []
-    cached = _ambiguous_cache.get(elf_path)
+    cached = cache.get(elf_path)
     if cached is None or cached[0] != mtime:
         get_symbols(elf_path, toolchain_path)  # fills the cache
-        cached = _ambiguous_cache.get(elf_path)
+        cached = cache.get(elf_path)
     if cached is None or cached[0] != mtime:
         return []
     return [dict(c) for c in cached[1].get(name, [])]
+
+
+def describe_data_addresses(
+    elf_path: str, addrs: List[int], toolchain_path: Optional[str] = None
+) -> Dict[int, str]:
+    """Map data symbol addresses to the "file:line" that defines them.
+
+    addr2line only knows code addresses, so this reads ``nm -l`` (which
+    takes the location from the debug info). Best effort: an address
+    without a known location is left out.
+    """
+    if not addrs:
+        return {}
+    try:
+        mtime = os.path.getmtime(elf_path)
+    except OSError:
+        return {}
+    cached = _data_location_cache.get(elf_path)
+    if cached is None or cached[0] != mtime:
+        found: Dict[int, str] = {}
+        try:
+            tool = get_tool_path("arm-none-eabi-nm", toolchain_path)
+            result = subprocess.run(
+                [tool, "-l", "--defined-only", elf_path],
+                capture_output=True,
+                text=True,
+                timeout=120,
+                env=get_subprocess_env(toolchain_path),
+            )
+            for line in result.stdout.splitlines():
+                # "20000010 b counter\t/path/src/a.c:3"
+                head, tab, location = line.partition("\t")
+                parts = head.split()
+                if not tab or len(parts) < 3:
+                    continue
+                if _nm_type_to_category(parts[1]) not in ("variable", "const"):
+                    continue
+                try:
+                    found.setdefault(int(parts[0], 16), location.strip())
+                except ValueError:
+                    pass
+        except Exception as e:
+            logger.debug(f"nm -l failed: {e}")
+            return {}
+        cached = (mtime, found)
+        _data_location_cache[elf_path] = cached
+    return {a: cached[1][a] for a in addrs if a in cached[1]}
 
 
 def describe_addresses(
