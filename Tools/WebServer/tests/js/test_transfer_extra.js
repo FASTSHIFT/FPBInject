@@ -1019,10 +1019,11 @@ module.exports = function (w) {
           : sel === '.tab-close'
             ? close
             : null;
-      const orig = browserGlobals.document.querySelector;
-      browserGlobals.document.querySelector = (sel) =>
-        sel === '.tab[data-tab="t1"]'
-          ? tabEl
+      tabEl.setAttribute('data-tab', 't1');
+      const orig = browserGlobals.document.querySelectorAll;
+      browserGlobals.document.querySelectorAll = (sel) =>
+        sel === '.editor-tabs-header .tab'
+          ? [tabEl]
           : orig.call(browserGlobals.document, sel);
       return { dot, close };
     }

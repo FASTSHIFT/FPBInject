@@ -95,7 +95,7 @@ async function openFileBrowser(path) {
       div.className = `file-item ${isDir ? 'folder' : 'file'}`;
       div.innerHTML = `
         <i class="codicon codicon-${isDir ? 'folder' : 'file'}"></i>
-        <span>${item.name}</span>
+        <span>${escapeHtml(item.name)}</span>
       `;
 
       div.onclick = () => {

@@ -375,16 +375,13 @@ async function createPatchPreviewTab(funcName, sourceFile = null) {
   });
 
   const tabsHeader = document.getElementById('editorTabsHeader');
-  const tabDiv = document.createElement('div');
-  tabDiv.className = 'tab';
-  tabDiv.setAttribute('data-tab', tabId);
-  tabDiv.innerHTML = `
-    <i class="codicon codicon-file-code tab-icon" style="color: #519aba;"></i>
-    <span>${tabTitle}</span>
-    <span class="tab-badge" style="background: #4caf50; color: white; font-size: 9px; padding: 1px 4px; border-radius: 3px; margin-left: 4px;">Preview</span>
-    <div class="tab-close" onclick="closeTab('${tabId}', event)"><i class="codicon codicon-close"></i></div>
-  `;
-  tabDiv.onclick = () => switchEditorTab(tabId);
+  const tabDiv = createEditorTabHeader(tabId, {
+    icon: 'codicon-file-code',
+    color: '#519aba',
+    title: tabTitle,
+    badge: 'Preview',
+    middleClose: false,
+  });
   tabsHeader.appendChild(tabDiv);
 
   const tabsContent = document.querySelector('.editor-tabs-content');

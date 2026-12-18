@@ -179,7 +179,7 @@ function renderQuickCommands() {
       escapeHtml(groupName) +
       '</span>' +
       '<button class="qc-action-btn qc-group-menu-btn" onclick="event.stopPropagation(); showGroupContextMenu(event, \'' +
-      escapeHtml(groupName).replace(/'/g, "\\'") +
+      _escapeAttr(groupName) +
       '\')" title="' +
       t('quick_commands.more', 'More') +
       '">' +
@@ -213,7 +213,7 @@ function renderQuickCommands() {
 function escapeHtml(str) {
   const div = document.createElement('div');
   div.textContent = str;
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 function createCommandItem(cmd) {
@@ -1070,9 +1070,9 @@ function moveToGroup(id) {
     const active = g === cmd.group;
     html +=
       '<div class="qc-context-item" onclick="assignCommandGroup(\'' +
-      escapeHtml(id).replace(/'/g, "\\'") +
+      _escapeAttr(id) +
       "', '" +
-      escapeHtml(g).replace(/'/g, "\\'") +
+      _escapeAttr(g) +
       '\')">' +
       '<i class="codicon ' +
       (active ? 'codicon-check' : 'codicon-folder') +
@@ -1087,7 +1087,7 @@ function moveToGroup(id) {
   html +=
     (groups.length ? '<div class="qc-context-separator"></div>' : '') +
     '<div class="qc-context-item" onclick="assignCommandGroup(\'' +
-    escapeHtml(id).replace(/'/g, "\\'") +
+    _escapeAttr(id) +
     '\', null)">' +
     '<i class="codicon ' +
     (ungrouped ? 'codicon-check' : 'codicon-circle-slash') +
@@ -1098,7 +1098,7 @@ function moveToGroup(id) {
     '</div>' +
     '<div class="qc-context-separator"></div>' +
     '<div class="qc-context-item" onclick="createGroupForCommand(\'' +
-    escapeHtml(id).replace(/'/g, "\\'") +
+    _escapeAttr(id) +
     '\')">' +
     '<i class="codicon codicon-add"></i>' +
     '<span>' +

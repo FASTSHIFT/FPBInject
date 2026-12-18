@@ -395,7 +395,7 @@ function addWatchDirItem(path, index = null) {
   const removeTitle = typeof t === 'function' ? t('buttons.remove') : 'Remove';
 
   item.innerHTML = `
-    <input type="text" value="${path}" placeholder="/path/to/dir" onchange="saveConfig(true)" />
+    <input type="text" value="${escapeHtml(path)}" placeholder="/path/to/dir" onchange="saveConfig(true)" />
     <div class="dir-actions">
       <button class="dir-btn" onclick="browseWatchDir(this)" title="${browseTitle}">
         <i class="codicon codicon-folder-opened" style="font-size: 12px;"></i>

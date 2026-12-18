@@ -82,6 +82,105 @@ function resizeAllAceEditors() {
 /* ===========================
    TAB MANAGEMENT
    =========================== */
+
+/**
+ * Build a tab header element. Tab ids and titles carry ELF symbol names and
+ * device file names, so they are never parsed as HTML or put into an inline
+ * handler: the title is set with textContent and the handlers are attached
+ * with addEventListener.
+ *
+ * @param {string} tabId - Tab id (matches data-tab and tabContent_<id>)
+ * @param {object} opts
+ * @param {string} opts.icon - codicon class of the icon
+ * @param {string} opts.color - icon colour
+ * @param {string} opts.title - tab title (plain text)
+ * @param {string} [opts.labelClass] - class for the title span
+ * @param {boolean} [opts.dirtyIndicator] - add the (hidden) dirty marker
+ * @param {string} [opts.badge] - small badge text after the title
+ * @param {boolean} [opts.middleClose=true] - close on middle click
+ * @returns {HTMLElement}
+ */
+function createEditorTabHeader(tabId, opts) {
+  const tabDiv = document.createElement('div');
+  tabDiv.className = 'tab';
+  tabDiv.setAttribute('data-tab', tabId);
+
+  const icon = document.createElement('i');
+  icon.className = `codicon ${opts.icon} tab-icon`;
+  icon.style.color = opts.color;
+  tabDiv.appendChild(icon);
+
+  if (opts.dirtyIndicator) {
+    const dot = document.createElement('span');
+    dot.className = 'tab-dirty-indicator';
+    dot.style.display = 'none';
+    dot.textContent = '\u25CF';
+    tabDiv.appendChild(dot);
+  }
+
+  const label = document.createElement('span');
+  if (opts.labelClass) label.className = opts.labelClass;
+  label.textContent = opts.title;
+  tabDiv.appendChild(label);
+
+  if (opts.badge) {
+    const badge = document.createElement('span');
+    badge.className = 'tab-badge';
+    badge.style.cssText =
+      'background: #4caf50; color: white; font-size: 9px; padding: 1px 4px; border-radius: 3px; margin-left: 4px;';
+    badge.textContent = opts.badge;
+    tabDiv.appendChild(badge);
+  }
+
+  const close = document.createElement('div');
+  close.className = 'tab-close';
+  const closeIcon = document.createElement('i');
+  closeIcon.className = 'codicon codicon-close';
+  close.appendChild(closeIcon);
+  close.addEventListener('click', (e) => closeTab(tabId, e));
+  tabDiv.appendChild(close);
+
+  tabDiv.onclick = () => switchEditorTab(tabId);
+  if (opts.middleClose !== false) {
+    tabDiv.onmousedown = (e) => {
+      if (e.button === 1) {
+        e.preventDefault();
+        closeTab(tabId, e);
+      }
+    };
+  }
+  return tabDiv;
+}
+
+/**
+ * Find the header element of a tab by id. Walks the headers instead of
+ * building a selector, because the id may hold quotes or brackets.
+ */
+function findEditorTabHeader(tabId) {
+  const tabs = document.querySelectorAll('.editor-tabs-header .tab');
+  for (const tab of tabs) {
+    if (tab.getAttribute('data-tab') === tabId) return tab;
+  }
+  return null;
+}
+
+/**
+ * Handle clicks on [data-action] buttons inside a tab's content with one
+ * delegated listener, so buttons need no inline handler that embeds a name.
+ *
+ * @param {HTMLElement} contentDiv - The tab content element
+ * @param {Object<string, Function>} actions - action name -> handler
+ */
+function bindTabActions(contentDiv, actions) {
+  contentDiv.addEventListener('click', (e) => {
+    const target =
+      e.target && e.target.closest && e.target.closest('[data-action]');
+    const action = target && target.dataset && target.dataset.action;
+    if (action && Object.prototype.hasOwnProperty.call(actions, action)) {
+      actions[action]();
+    }
+  });
+}
 function switchEditorTab(tabId) {
   const state = window.FPBState;
   state.activeEditorTab = tabId;
@@ -146,7 +245,7 @@ function closeTab(tabId, event) {
 
   state.editorTabs = state.editorTabs.filter((t) => t.id !== tabId);
 
-  document.querySelector(`.tab[data-tab="${tabId}"]`)?.remove();
+  findEditorTabHeader(tabId)?.remove();
   document.getElementById(`tabContent_${tabId}`)?.remove();
 
   if (state.currentPatchTab && state.currentPatchTab.id === tabId) {
@@ -196,21 +295,11 @@ async function openDisassembly(funcName, addr) {
     });
 
     const tabsHeader = document.getElementById('editorTabsHeader');
-    const tabDiv = document.createElement('div');
-    tabDiv.className = 'tab';
-    tabDiv.setAttribute('data-tab', tabId);
-    tabDiv.innerHTML = `
-      <i class="codicon codicon-file-binary tab-icon" style="color: #75beff;"></i>
-      <span>${funcName}.asm</span>
-      <div class="tab-close" onclick="closeTab('${tabId}', event)"><i class="codicon codicon-close"></i></div>
-    `;
-    tabDiv.onclick = () => switchEditorTab(tabId);
-    tabDiv.onmousedown = (e) => {
-      if (e.button === 1) {
-        e.preventDefault();
-        closeTab(tabId, e);
-      }
-    };
+    const tabDiv = createEditorTabHeader(tabId, {
+      icon: 'codicon-file-binary',
+      color: '#75beff',
+      title: `${funcName}.asm`,
+    });
     tabsHeader.appendChild(tabDiv);
 
     const tabsContent = document.querySelector('.editor-tabs-content');
@@ -224,7 +313,7 @@ async function openDisassembly(funcName, addr) {
 
     contentDiv.innerHTML = `
       <div class="editor-main">
-        <div id="editor_${tabId}" class="ace-editor-container"></div>
+        <div id="editor_${escapeHtml(tabId)}" class="ace-editor-container"></div>
       </div>
     `;
     tabsContent.appendChild(contentDiv);
@@ -261,21 +350,11 @@ async function openManualPatchTab(funcName, origAddr = null) {
   });
 
   const tabsHeader = document.getElementById('editorTabsHeader');
-  const tabDiv = document.createElement('div');
-  tabDiv.className = 'tab';
-  tabDiv.setAttribute('data-tab', tabId);
-  tabDiv.innerHTML = `
-    <i class="codicon codicon-file-code tab-icon" style="color: #e37933;"></i>
-    <span>${tabTitle}</span>
-    <div class="tab-close" onclick="closeTab('${tabId}', event)"><i class="codicon codicon-close"></i></div>
-  `;
-  tabDiv.onclick = () => switchEditorTab(tabId);
-  tabDiv.onmousedown = (e) => {
-    if (e.button === 1) {
-      e.preventDefault();
-      closeTab(tabId, e);
-    }
-  };
+  const tabDiv = createEditorTabHeader(tabId, {
+    icon: 'codicon-file-code',
+    color: '#e37933',
+    title: tabTitle,
+  });
   tabsHeader.appendChild(tabDiv);
 
   const tabsContent = document.querySelector('.editor-tabs-content');
@@ -288,7 +367,7 @@ async function openManualPatchTab(funcName, origAddr = null) {
   // template is ready (see finishPatchTab below).
   contentDiv.innerHTML = `<div class="sym-loading-container">
     <div class="sym-loading-spinner"></div>
-    <div class="sym-loading-text">${t('symbols.loading_symbol', 'Loading {{name}}...', { name: funcName })}</div>
+    <div class="sym-loading-text">${t('symbols.loading_symbol', 'Loading {{name}}...', { name: escapeHtml(funcName) })}</div>
   </div>`;
   tabsContent.appendChild(contentDiv);
 
@@ -303,7 +382,7 @@ async function openManualPatchTab(funcName, origAddr = null) {
     if (!el) return;
     el.innerHTML = `
       <div class="editor-main">
-        <div id="editor_${tabId}" class="ace-editor-container"></div>
+        <div id="editor_${escapeHtml(tabId)}" class="ace-editor-container"></div>
       </div>
     `;
     initAceEditor(tabId, code, 'c_cpp');
@@ -498,10 +577,13 @@ function savePatchFile() {
   log.success(`Downloaded: ${fileName}`);
 }
 
+/**
+ * Escape text for HTML text and for quoted attribute values.
+ */
 function escapeHtml(text) {
   const div = document.createElement('div');
   div.textContent = text;
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 // Export for global access
@@ -510,6 +592,9 @@ window.getAceEditorContent = getAceEditorContent;
 window.resizeAllAceEditors = resizeAllAceEditors;
 window.switchEditorTab = switchEditorTab;
 window.closeTab = closeTab;
+window.createEditorTabHeader = createEditorTabHeader;
+window.findEditorTabHeader = findEditorTabHeader;
+window.bindTabActions = bindTabActions;
 window.openDisassembly = openDisassembly;
 window.openManualPatchTab = openManualPatchTab;
 window.savePatchFile = savePatchFile;
