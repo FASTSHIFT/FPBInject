@@ -162,19 +162,6 @@ python fpb_cli.py --help  # CLI
 
 </details>
 
-<details>
-<summary>或运行容器镜像（Linux，串口用 <code>--device</code> 传入）</summary>
-
-```bash
-docker run --rm -p 5500:5500 --device /dev/ttyUSB0 -v fpbinject-data:/data \
-  ghcr.io/fastshift/fpbinject:latest
-```
-
-日志里会打印 token，打开 `http://localhost:5500/?token=<token>`。镜像里有服务端、`gdb-multiarch` 和 ARM binutils，没有编译器：
-编译补丁需要用 `--build-arg WITH_GCC=1` 自己构建，或者挂载工具链。
-
-</details>
-
 ### 3. 启动工作台
 
 ```bash

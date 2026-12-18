@@ -163,20 +163,6 @@ python fpb_cli.py --help # CLI
 
 </details>
 
-<details>
-<summary>Or run the container image (Linux, serial port via <code>--device</code>)</summary>
-
-```bash
-docker run --rm -p 5500:5500 --device /dev/ttyUSB0 -v fpbinject-data:/data \
-  ghcr.io/fastshift/fpbinject:latest
-```
-
-The log prints a token; open `http://localhost:5500/?token=<token>`. The image
-has the server, `gdb-multiarch` and the ARM binutils but no compiler: build it
-with `--build-arg WITH_GCC=1` or mount a toolchain to compile patches.
-
-</details>
-
 ### 3. Start the Workbench
 
 ```bash
