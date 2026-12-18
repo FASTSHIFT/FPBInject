@@ -9,6 +9,7 @@
 [![Platform](https://img.shields.io/badge/Platform-NuttX-blue.svg)](https://github.com/apache/nuttx)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/FASTSHIFT/FPBInject)
 [![CI](https://github.com/FASTSHIFT/FPBInject/actions/workflows/ci.yml/badge.svg)](https://github.com/FASTSHIFT/FPBInject/actions/workflows/ci.yml)
+[![Try online](https://img.shields.io/badge/Try%20online-WebSerial%20workbench-brightgreen)](https://fastshift.github.io/FPBInject/)
 
 Runtime code injection for ARM Cortex-M. Replace any function on a running MCU through a serial connection — no reflashing, no debugger, no downtime.
 
@@ -121,6 +122,8 @@ fpbinject vserial-stop      # stop
 ```
 
 ## Browser-Only Workbench (WebSerial)
+**Try it online:** <https://fastshift.github.io/FPBInject/> (Chrome or Edge 137+, nothing to install).
+
 
 The workbench also builds as a static web page for on-site work: Chrome or Edge open the serial port through Web Serial, and the WebServer's own Python code runs in the page (Pyodide), so nothing is installed. It covers the serial terminal and log file, device info and slots, unpatch, the throughput test, quick commands, file transfer with LVGL image preview, and ELF symbols with DWARF types and live variable read/write. Code injection, disassembly, watch expressions and CLI/SDK access need the server. See [WebServer Guide](Docs/WebServer.md#browser-only-build-webserial).
 

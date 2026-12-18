@@ -9,6 +9,7 @@
 [![Platform](https://img.shields.io/badge/Platform-NuttX-blue.svg)](https://github.com/apache/nuttx)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/FASTSHIFT/FPBInject)
 [![CI](https://github.com/FASTSHIFT/FPBInject/actions/workflows/ci.yml/badge.svg)](https://github.com/FASTSHIFT/FPBInject/actions/workflows/ci.yml)
+[![在线试用](https://img.shields.io/badge/%E5%9C%A8%E7%BA%BF%E8%AF%95%E7%94%A8-WebSerial%20%E5%B7%A5%E4%BD%9C%E5%8F%B0-brightgreen)](https://fastshift.github.io/FPBInject/)
 
 ARM Cortex-M 运行时代码注入工具。通过串口连接，在不重新烧录、不需要调试器的情况下，替换正在运行的 MCU 上的任意函数。
 
@@ -121,6 +122,8 @@ fpbinject vserial-stop      # 停止
 ```
 
 ## 纯前端工作台（WebSerial）
+**在线试用：** <https://fastshift.github.io/FPBInject/>（Chrome 或 Edge 137+，无需安装）。
+
 
 工作台也可以构建成一个静态网页，用于无法安装软件的现场：Chrome 或 Edge 通过 Web Serial 直接访问串口，WebServer 自己的 Python 代码在页面里运行（Pyodide），无需安装任何东西。它支持串口终端与日志录制、设备信息与槽位、撤销补丁、吞吐测试、快捷指令、文件传输与 LVGL 图片预览，以及 ELF 符号、DWARF 类型和变量的实时读写。代码注入、反汇编、Watch 表达式以及 CLI/SDK 访问仍需服务端。详见 [WebServer 指南](Docs/WebServer.md#browser-only-build-webserial)。
 
