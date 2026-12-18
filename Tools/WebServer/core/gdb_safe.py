@@ -14,11 +14,12 @@ that is only meant to name a symbol must not be able to carry more than that.
 Two checks, both raise ``UnsafeGdbInput``:
 
 - ``check_symbol``: a symbol or type name (``main``, ``struct foo``,
-  ``'file.c'::var``, ``ns::fn(int)``). Operators that assign or quote are
-  refused; parentheses must be balanced.
+  ``'file.c'::var``, ``ns::fn(int)``, ``operator==``). Quotes, ``$`` and
+  ``;`` are refused; parentheses must be balanced. For names that are not
+  evaluated; use ``check_expr`` for text GDB evaluates.
 - ``check_expr``: an expression that GDB will evaluate (watch expressions).
-  Assignment, string literals, convenience functions (``$_...``) and calls
-  by name are refused. Reading memory through casts, members, indexes and
+  Assignment, ``++``/``--``, string literals, convenience functions
+  (``$_...``) and calls by name are refused. Reading memory through casts, members, indexes and
   ``@`` is kept.
 
 ``quote_mi`` builds the argument of ``-interpreter-exec console`` and refuses
@@ -27,7 +28,8 @@ control characters, so one request can never become two GDB commands.
 
 import re
 
-MAX_NAME_LEN = 512
+# Demangled C++ template names reach a few thousand characters.
+MAX_NAME_LEN = 4096
 
 
 class UnsafeGdbInput(ValueError):
@@ -35,13 +37,23 @@ class UnsafeGdbInput(ValueError):
 
 
 # C/C++ identifiers and the punctuation of qualified, demangled and quoted
-# names. No quote (") , ; = ` \ $ # or control characters.
-_SYMBOL_CHARS = re.compile(r"^[A-Za-z0-9_.:@'<>~*&,+\-\[\] ()]+$")
+# names, including `operator==` and `{lambda(int)#1}`. Symbol names are given
+# to commands that do not evaluate them (info address, ptype, whatis,
+# sizeof), so "=" and braces are harmless there; with balanced parentheses a
+# name cannot close the sizeof( ) it is placed in. No quote ("), ";", "`",
+# "\", "$" or control characters.
+_SYMBOL_CHARS = re.compile(r"^[A-Za-z0-9_.:@'<>~*&,+\-\[\] (){}#=]+$")
 
 # Expressions additionally allow the operators of reading expressions and
-# $-names (registers, history, convenience variables). Still no quote (") ,
-# ; = ` \ or control characters, so no string literal and no assignment.
-_EXPR_CHARS = re.compile(r"^[A-Za-z0-9_.:@'<>~*&,+\-\[\] ()/%^|!?{}$]+$")
+# $-names (registers, history, convenience variables), and "=" only as part
+# of ==, !=, <=, >= (see _COMPARISON). Still no quote (") , ; ` \ or control
+# characters, so no string literal.
+_EXPR_CHARS = re.compile(r"^[A-Za-z0-9_.:@'<>~*&,+\-\[\] ()/%^|!?{}$=]+$")
+
+# The comparison operators; a "=" left after removing them is an assignment
+# (=, +=, <<=, >>=, |=, ...). "<<=" and ">>=" are not comparisons, hence the
+# look-behind.
+_COMPARISON = re.compile(r"(?<![<>])(?:==|!=|<=|>=)")
 
 # $name: a register, a history value ($1) or a convenience variable. A "$"
 # followed by anything else is refused, which covers "$_" (GDB's built-in
@@ -122,6 +134,8 @@ def check_expr(expr) -> str:
     expr = _common(expr, "expression")
     if not _EXPR_CHARS.match(expr):
         raise UnsafeGdbInput("unsupported character in expression")
+    if "=" in _COMPARISON.sub("", expr):
+        raise UnsafeGdbInput("assignment writes to the target")
     if "++" in expr or "--" in expr:
         raise UnsafeGdbInput("increment and decrement write to the target")
     if _DOLLAR.search(expr):

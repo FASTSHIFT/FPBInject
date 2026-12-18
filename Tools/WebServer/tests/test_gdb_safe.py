@@ -29,6 +29,10 @@ class TestCheckSymbol(unittest.TestCase):
             "ns::Class::method(int, char const*)",
             "std::vector<int>",
             "fn.part.0",
+            "Foo::operator==(Foo const&)",
+            "{lambda(int)#1}::operator()(int) const",
+            "(anonymous namespace)::helper",
+            "T<" + "int, " * 500 + "int>",
         ):
             self.assertEqual(check_symbol(name), name)
 
@@ -45,13 +49,12 @@ class TestCheckSymbol(unittest.TestCase):
             "a\x00b",
             'x") + $_shell("id',
             "x; y",
-            "x = 1",
             "$_shell",
             "a`b`",
             "a\\b",
             "x)+f(1",
             "(x",
-            "a" * 513,
+            "a" * 4097,
         ):
             with self.assertRaises(UnsafeGdbInput, msg=repr(bad)):
                 check_symbol(bad)
@@ -74,6 +77,10 @@ class TestCheckExpr(unittest.TestCase):
             "$r0",
             "$1",
             "g_a < g_b",
+            "g_a == g_b",
+            "g_a != 1",
+            "g_a<=2",
+            "g_a >= 2",
             "'a'",
         ):
             self.assertEqual(check_expr(expr), expr)
@@ -87,7 +94,14 @@ class TestCheckExpr(unittest.TestCase):
             "$$",
             "$",
             "x = 5",
-            "x == 5",
+            "x == 5 = 1",
+            "x === 5",
+            "x += 1",
+            "x -= 1",
+            "x <<= 1",
+            "x >>= 1",
+            "x |= 1",
+            "x ^= 1",
             "x++",
             'puts("a")',
             "g_fn(1)",
@@ -96,7 +110,7 @@ class TestCheckExpr(unittest.TestCase):
             "x; y",
             "x`y`",
             "a\\b",
-            "a" * 513,
+            "a" * 4097,
             "((",
             "x)(",
         ):
