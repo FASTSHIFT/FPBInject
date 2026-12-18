@@ -11,6 +11,7 @@ packages below; each folder holds the package's license.
 | `xterm/xterm-addon-fit.js` | xterm-addon-fit | 0.8.0 | npm | MIT |
 | `highlight/` | highlight.js (cdn-release) | 11.9.0 | GitHub | BSD-3-Clause |
 | `codicons/` | @vscode/codicons (`dist/`) | 0.0.32 | npm | CC-BY-4.0 (icons), MIT (code) |
+| `icu/` | icu_lib, built by `Tools/icu_wasm/build.sh` | 0.11.1 | crates.io | MIT |
 | `i18next.min.js` | i18next | | npm | MIT |
 | `beautify.min.js` | js-beautify | | npm | MIT |
 
