@@ -279,7 +279,7 @@ class TestTemplateRendering(unittest.TestCase):
             self.assertIn("/static/js/app.js", html)
 
     def test_external_dependencies(self):
-        """Test that external CDN dependencies are included."""
+        """Third-party libraries are included, from the vendored copies."""
         with self.app.app_context():
             from flask import render_template
 
@@ -287,15 +287,45 @@ class TestTemplateRendering(unittest.TestCase):
 
             # CSS
             self.assertIn("workbench.css", html)
-            self.assertIn("codicon", html)
-            self.assertIn("xterm.css", html)
-            self.assertIn("vs2015.min.css", html)
+            self.assertIn("/static/js/lib/codicons/codicon.css", html)
+            self.assertIn("/static/js/lib/xterm/xterm.css", html)
+            self.assertIn("/static/js/lib/highlight/vs2015.min.css", html)
 
             # JS
-            self.assertIn("xterm.min.js", html)
-            self.assertIn("xterm-addon-fit", html)
-            self.assertIn("highlight.min.js", html)
-            self.assertIn("ace.min.js", html)
+            self.assertIn("/static/js/lib/xterm/xterm.js", html)
+            self.assertIn("/static/js/lib/xterm/xterm-addon-fit.js", html)
+            self.assertIn("/static/js/lib/highlight/highlight.min.js", html)
+            self.assertIn("/static/js/lib/ace/ace.js", html)
+
+    def test_no_cdn_dependencies(self):
+        """Nothing is loaded from the network, so the page works offline."""
+        with self.app.app_context():
+            from flask import render_template
+
+            html = render_template("index.html")
+            for tag in ("<script src=", "<link"):
+                for line in html.splitlines():
+                    if tag in line:
+                        self.assertNotIn("https://", line, line)
+
+    def test_vendored_files_exist(self):
+        """Every vendored file the page names is in static/js/lib."""
+        import re
+
+        with self.app.app_context():
+            from flask import render_template
+
+            html = render_template("index.html")
+        base = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+        paths = re.findall(r'"/static/(js/lib/[^"]+)"', html)
+        self.assertGreaterEqual(len(paths), 9)
+        for p in paths:
+            self.assertTrue(os.path.isfile(os.path.join(base, "static", p)), p)
+        css = open(os.path.join(base, "static/js/lib/codicons/codicon.css")).read()
+        self.assertIn("./codicon.ttf", css)
+        self.assertTrue(
+            os.path.isfile(os.path.join(base, "static/js/lib/codicons/codicon.ttf"))
+        )
 
     def test_sash_elements(self):
         """Test that resize sash elements are included."""
