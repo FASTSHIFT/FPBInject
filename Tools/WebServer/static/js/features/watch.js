@@ -155,7 +155,7 @@ async function watchClear() {
 function _renderWatchValue(data) {
   if (!data.hex_data) {
     if (data.read_error)
-      return `<span class="watch-error">${data.read_error}</span>`;
+      return `<span class="watch-error">${escapeHtml(data.read_error)}</span>`;
     return '<span class="watch-no-data">—</span>';
   }
 
@@ -177,9 +177,9 @@ function _renderWatchValue(data) {
   const hexStr = data.hex_data.replace(/(.{2})/g, '$1 ').trim();
 
   if (decoded) {
-    return `<span class="watch-decoded">${decoded}</span> <span class="watch-hex-hint">(${hexStr})</span>`;
+    return `<span class="watch-decoded">${escapeHtml(decoded)}</span> <span class="watch-hex-hint">(${escapeHtml(hexStr)})</span>`;
   }
-  return `<span class="watch-hex">${hexStr}</span>`;
+  return `<span class="watch-hex">${escapeHtml(hexStr)}</span>`;
 }
 
 function _renderWatchStructTable(hexData, layout) {
@@ -202,8 +202,8 @@ function _renderWatchStructTable(hexData, layout) {
         ? _extractFieldHex(hexData, member.offset, member.size)
         : '';
     const display = decoded
-      ? `${decoded} <span class="watch-hex-hint">(${fieldHex})</span>`
-      : fieldHex;
+      ? `${escapeHtml(decoded)} <span class="watch-hex-hint">(${escapeHtml(fieldHex)})</span>`
+      : escapeHtml(fieldHex);
 
     const isPtr = member.type_name && member.type_name.trim().endsWith('*');
     const derefTitle =
@@ -215,8 +215,8 @@ function _renderWatchStructTable(hexData, layout) {
       : '';
 
     html += `<tr>
-      <td class="watch-field-name">${member.name}</td>
-      <td class="watch-field-type">${member.type_name}</td>
+      <td class="watch-field-name">${escapeHtml(member.name)}</td>
+      <td class="watch-field-type">${escapeHtml(member.type_name)}</td>
       <td class="watch-field-value">${display}${derefBtn}</td>
     </tr>`;
   }
@@ -244,7 +244,7 @@ function _buildWatchTreeNode(id, expr, name, data, depth = 0) {
   if (hasData) {
     valueHtml = _renderWatchValue(data);
   } else if (data && data.error) {
-    valueHtml = `<span class="watch-error">${data.error}</span>`;
+    valueHtml = `<span class="watch-error">${escapeHtml(data.error)}</span>`;
   }
 
   // Build node HTML
@@ -260,7 +260,7 @@ function _buildWatchTreeNode(id, expr, name, data, depth = 0) {
 
   // Name/Expression (editable for root nodes)
   if (depth === 0) {
-    html += `<span class="watch-node-name editable" ondblclick="watchStartEditExpr(${id}, '${expr.replace(/'/g, "\\'")}')">${escapeHtml(name || expr)}</span>`;
+    html += `<span class="watch-node-name editable" ondblclick="watchStartEditExpr(${id}, '${_escapeAttr(expr)}')">${escapeHtml(name || expr)}</span>`;
   } else {
     html += `<span class="watch-node-name">${escapeHtml(name || expr)}</span>`;
   }
@@ -273,7 +273,7 @@ function _buildWatchTreeNode(id, expr, name, data, depth = 0) {
   // Value — add edit attributes for scalar root nodes
   const isScalarRoot = depth === 0 && hasData && !isExpandable && data.addr;
   const rootEditAttrs = isScalarRoot
-    ? ` data-addr="${data.addr}" data-size="${data.size}" data-type="${escapeHtml(typeName)}" data-editable="true" data-watch-expr="${escapeHtml(expr)}"`
+    ? ` data-addr="${escapeHtml(data.addr)}" data-size="${escapeHtml(data.size)}" data-type="${escapeHtml(typeName)}" data-editable="true" data-watch-expr="${escapeHtml(expr)}"`
     : '';
   html += `<span class="watch-node-value" data-node-id="${nodeId}"${rootEditAttrs}>${valueHtml}</span>`;
 
@@ -286,7 +286,7 @@ function _buildWatchTreeNode(id, expr, name, data, depth = 0) {
     const removeTitle =
       typeof t === 'function' ? t('watch.remove_tooltip', 'Remove') : 'Remove';
     html += `<span class="watch-node-actions">`;
-    html += `<button class="watch-btn" onclick="watchRefreshOne(${id}, '${expr.replace(/'/g, "\\'")}')" title="${refreshTitle}"><i class="codicon codicon-refresh"></i></button>`;
+    html += `<button class="watch-btn" onclick="watchRefreshOne(${id}, '${_escapeAttr(expr)}')" title="${refreshTitle}"><i class="codicon codicon-refresh"></i></button>`;
     html += `<button class="watch-btn" onclick="watchRemoveEntry(${id})" title="${removeTitle}"><i class="codicon codicon-close"></i></button>`;
     html += `</span>`;
   }
@@ -346,11 +346,11 @@ function _buildWatchTreeChildNode(
     : '';
   const editAttrs =
     fieldAddr && !isPtr
-      ? ` data-addr="${fieldAddr}" data-size="${member.size}" data-type="${escapeHtml(typeName)}" data-editable="true" data-watch-id="${watchId}" data-watch-expr="${escapeHtml(watchExpr || '')}"`
+      ? ` data-addr="${escapeHtml(fieldAddr)}" data-size="${escapeHtml(member.size)}" data-type="${escapeHtml(typeName)}" data-editable="true" data-watch-id="${watchId}" data-watch-expr="${escapeHtml(watchExpr || '')}"`
       : '';
   const valueHtml =
     value !== null
-      ? `<span class="watch-decoded">${value.decoded}</span> <span class="watch-hex-hint">(${value.hex})</span>`
+      ? `<span class="watch-decoded">${escapeHtml(value.decoded)}</span> <span class="watch-hex-hint">(${escapeHtml(value.hex)})</span>`
       : '<span class="watch-no-data">—</span>';
 
   html += `<span class="watch-node-value" data-node-id="${nodeId}"${editAttrs}>${valueHtml}</span>`;
@@ -361,7 +361,7 @@ function _buildWatchTreeChildNode(
       typeof t === 'function'
         ? t('watch.deref_tooltip', 'Dereference')
         : 'Dereference';
-    html += `<button class="watch-deref-btn" onclick="watchDerefField('${nodeId}', '${value.decoded}', '${typeName}')" title="${derefTitle}">→</button>`;
+    html += `<button class="watch-deref-btn" onclick="watchDerefField('${_escapeAttr(nodeId)}', '${_escapeAttr(value.decoded)}', '${_escapeAttr(typeName)}')" title="${derefTitle}">→</button>`;
   }
 
   html += `</div>`;

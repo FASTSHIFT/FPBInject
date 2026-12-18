@@ -262,7 +262,7 @@ function updateMemoryInfo(memory) {
   const bytesLabel = t('device.bytes', 'Bytes');
 
   memoryEl.innerHTML = `
-    <div style="font-size: 10px; color: var(--vscode-descriptionForeground);">${usedLabel}: ${used} ${bytesLabel}</div>
+    <div style="font-size: 10px; color: var(--vscode-descriptionForeground);">${escapeHtml(usedLabel)}: ${escapeHtml(used)} ${escapeHtml(bytesLabel)}</div>
   `;
 }
 

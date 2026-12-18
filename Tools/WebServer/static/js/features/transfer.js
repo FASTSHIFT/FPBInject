@@ -501,7 +501,7 @@ async function refreshDeviceFiles() {
   }
 
   if (!result.success) {
-    fileList.innerHTML = `<div class="error">${t('transfer.error_list', 'Error: {{message}}', { message: result.error || t('transfer.failed_to_list', 'Failed to list') })}</div>`;
+    fileList.innerHTML = `<div class="error">${escapeHtml(t('transfer.error_list', 'Error: {{message}}', { message: result.error || t('transfer.failed_to_list', 'Failed to list') }))}</div>`;
     return;
   }
 
@@ -569,7 +569,7 @@ async function refreshDeviceFiles() {
 
     item.innerHTML = `
       <i class="codicon ${icon}"></i>
-      <span class="file-name">${entry.name}</span>
+      <span class="file-name">${escapeHtml(entry.name)}</span>
       ${sizeStr}
     `;
 
@@ -1086,7 +1086,7 @@ function updateTabDirtyState(tabId, isDirty) {
 
   tabInfo.dirty = isDirty;
 
-  const tabEl = document.querySelector(`.tab[data-tab="${tabId}"]`);
+  const tabEl = findEditorTabHeader(tabId);
   if (tabEl) {
     const dot = tabEl.querySelector('.tab-dirty-indicator');
     if (dot) dot.style.display = isDirty ? 'inline' : 'none';
@@ -1190,22 +1190,13 @@ async function openDeviceTextFile(remotePath, fileName, forceText = false) {
     });
 
     const tabsHeader = document.getElementById('editorTabsHeader');
-    const tabDiv = document.createElement('div');
-    tabDiv.className = 'tab';
-    tabDiv.setAttribute('data-tab', tabId);
-    tabDiv.innerHTML = `
-      <i class="codicon codicon-file-code tab-icon" style="color: #e37933;"></i>
-      <span class="tab-dirty-indicator" style="display: none;">\u25CF</span>
-      <span class="tab-label">${escapeHtml(fileName)}</span>
-      <div class="tab-close" onclick="closeTab('${tabId}', event)"><i class="codicon codicon-close"></i></div>
-    `;
-    tabDiv.onclick = () => switchEditorTab(tabId);
-    tabDiv.onmousedown = (e) => {
-      if (e.button === 1) {
-        e.preventDefault();
-        closeTab(tabId, e);
-      }
-    };
+    const tabDiv = createEditorTabHeader(tabId, {
+      icon: 'codicon-file-code',
+      color: '#e37933',
+      title: fileName,
+      labelClass: 'tab-label',
+      dirtyIndicator: true,
+    });
     tabsHeader.appendChild(tabDiv);
 
     const tabsContent = document.querySelector('.editor-tabs-content');
@@ -1216,21 +1207,26 @@ async function openDeviceTextFile(remotePath, fileName, forceText = false) {
       <div class="editor-toolbar" style="display: flex;">
         <span class="textfile-path" title="${escapeHtml(remotePath)}">${escapeHtml(remotePath)}</span>
         <div class="spacer"></div>
-        <button class="vscode-btn secondary" onclick="refreshTextFileTab('${tabId}')" title="${escapeHtml(t('buttons.refresh', 'Refresh'))}">
+        <button class="vscode-btn secondary" data-action="refresh" title="${escapeHtml(t('buttons.refresh', 'Refresh'))}">
           <i class="codicon codicon-refresh" style="margin-right: 4px"></i> ${escapeHtml(t('buttons.refresh', 'Refresh'))}
         </button>
-        <button class="vscode-btn secondary" onclick="downloadTextFileLocal('${tabId}')" title="${escapeHtml(t('transfer.download_to_pc', 'Download to PC'))}">
+        <button class="vscode-btn secondary" data-action="download" title="${escapeHtml(t('transfer.download_to_pc', 'Download to PC'))}">
           <i class="codicon codicon-desktop-download" style="margin-right: 4px"></i> ${escapeHtml(t('transfer.download', 'Download'))}
         </button>
         <div style="width: 1px; height: 16px; background: var(--vscode-panel-border); margin: 0 4px"></div>
-        <button class="vscode-btn" onclick="saveDeviceTextFile('${tabId}')" title="${escapeHtml(t('transfer.save_to_device', 'Save to device (Ctrl+S)'))}">
+        <button class="vscode-btn" data-action="save" title="${escapeHtml(t('transfer.save_to_device', 'Save to device (Ctrl+S)'))}">
           <i class="codicon codicon-save" style="margin-right: 4px"></i> ${escapeHtml(t('buttons.save', 'Save'))}
         </button>
       </div>
       <div class="editor-main">
-        <div id="editor_${tabId}" class="ace-editor-container"></div>
+        <div id="editor_${escapeHtml(tabId)}" class="ace-editor-container"></div>
       </div>
     `;
+    bindTabActions(contentDiv, {
+      refresh: () => refreshTextFileTab(tabId),
+      download: () => downloadTextFileLocal(tabId),
+      save: () => saveDeviceTextFile(tabId),
+    });
     tabsContent.appendChild(contentDiv);
 
     switchEditorTab(tabId);
@@ -1597,21 +1593,11 @@ async function previewDeviceImage(remotePath, fileName, isLvgl = false) {
     });
 
     const tabsHeader = document.getElementById('editorTabsHeader');
-    const tabDiv = document.createElement('div');
-    tabDiv.className = 'tab';
-    tabDiv.setAttribute('data-tab', tabId);
-    tabDiv.innerHTML = `
-      <i class="codicon codicon-file-media tab-icon" style="color: #c586c0;"></i>
-      <span>${escapeHtml(fileName)}</span>
-      <div class="tab-close" onclick="closeTab('${tabId}', event)"><i class="codicon codicon-close"></i></div>
-    `;
-    tabDiv.onclick = () => switchEditorTab(tabId);
-    tabDiv.onmousedown = (e) => {
-      if (e.button === 1) {
-        e.preventDefault();
-        closeTab(tabId, e);
-      }
-    };
+    const tabDiv = createEditorTabHeader(tabId, {
+      icon: 'codicon-file-media',
+      color: '#c586c0',
+      title: fileName,
+    });
     tabsHeader.appendChild(tabDiv);
 
     const tabsContent = document.querySelector('.editor-tabs-content');
@@ -1622,7 +1608,7 @@ async function previewDeviceImage(remotePath, fileName, isLvgl = false) {
       <div class="editor-toolbar" style="display: flex;">
         <span class="textfile-path" title="${escapeHtml(remotePath)}">${escapeHtml(remotePath)}</span>
         <div class="spacer"></div>
-        <button class="vscode-btn secondary" onclick="refreshPreviewTab('${tabId}')" title="${escapeHtml(t('buttons.refresh', 'Refresh'))}">
+        <button class="vscode-btn secondary" data-action="refresh" title="${escapeHtml(t('buttons.refresh', 'Refresh'))}">
           <i class="codicon codicon-refresh" style="margin-right: 4px"></i> ${escapeHtml(t('buttons.refresh', 'Refresh'))}
         </button>
       </div>
@@ -1630,6 +1616,9 @@ async function previewDeviceImage(remotePath, fileName, isLvgl = false) {
         <img src="${blobUrl}" alt="${escapeHtml(fileName)}" style="max-width: 100%; max-height: 100%; object-fit: contain;" />
       </div>
     `;
+    bindTabActions(contentDiv, {
+      refresh: () => refreshPreviewTab(tabId),
+    });
     tabsContent.appendChild(contentDiv);
 
     switchEditorTab(tabId);

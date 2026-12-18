@@ -104,21 +104,11 @@ async function openSymbolValueTab(symName, symType) {
   });
 
   const tabsHeader = document.getElementById('editorTabsHeader');
-  const tabDiv = document.createElement('div');
-  tabDiv.className = 'tab';
-  tabDiv.setAttribute('data-tab', tabId);
-  tabDiv.innerHTML = `
-    <i class="codicon ${tabIcon} tab-icon" style="color: ${tabColor};"></i>
-    <span>${tabTitle}</span>
-    <div class="tab-close" onclick="closeTab('${tabId}', event)"><i class="codicon codicon-close"></i></div>
-  `;
-  tabDiv.onclick = () => switchEditorTab(tabId);
-  tabDiv.onmousedown = (e) => {
-    if (e.button === 1) {
-      e.preventDefault();
-      closeTab(tabId, e);
-    }
-  };
+  const tabDiv = createEditorTabHeader(tabId, {
+    icon: tabIcon,
+    color: tabColor,
+    title: tabTitle,
+  });
   tabsHeader.appendChild(tabDiv);
 
   const tabsContent = document.querySelector('.editor-tabs-content');
@@ -127,7 +117,7 @@ async function openSymbolValueTab(symName, symType) {
   contentDiv.id = `tabContent_${tabId}`;
   contentDiv.innerHTML = `<div class="sym-loading-container">
     <div class="sym-loading-spinner"></div>
-    <div class="sym-loading-text">${t('symbols.loading_symbol', 'Loading {{name}}...', { name: symName })}</div>
+    <div class="sym-loading-text">${t('symbols.loading_symbol', 'Loading {{name}}...', { name: _escapeHtml(symName) })}</div>
   </div>`;
   tabsContent.appendChild(contentDiv);
 
@@ -187,7 +177,7 @@ function _renderSymbolValueContent(data, isConst) {
       </div>
       <div class="sym-viewer-meta">
         ${t('symbols.address', 'Address')}: ${data.addr} &nbsp;
-        ${t('symbols.size', 'Size')}: ${data.size} ${t('symbols.bytes', 'bytes')} &nbsp;
+        ${t('symbols.size', 'Size')}: ${_escapeHtml(data.size)} ${t('symbols.bytes', 'bytes')} &nbsp;
         ${t('symbols.section', 'Section')}: ${_escapeHtml(data.section)} (${sectionLabel})
       </div>
     </div>
@@ -196,31 +186,32 @@ function _renderSymbolValueContent(data, isConst) {
   let toolbarHtml = '';
   if (!isConst) {
     const escapedName = _escapeHtml(data.name);
+    const jsName = _escapeAttr(data.name);
     const derefChecked =
       _symDerefState.get(data.name) || data.deref_data ? 'checked' : '';
     const derefCheckbox = data.is_pointer
       ? `<label class="sym-deref-toggle">
           <input type="checkbox" id="symDerefToggle_${escapedName}" ${derefChecked}
-            onchange="_onDerefToggle('${escapedName}', this.checked)" />
+            onchange="_onDerefToggle('${jsName}', this.checked)" />
           <i class="codicon codicon-type-hierarchy-sub"></i>
           ${t('symbols.deref_pointer', 'Dereference')}
         </label>`
       : '';
     toolbarHtml = `
       <div class="sym-viewer-toolbar">
-        <button class="vscode-btn" onclick="readSymbolFromDevice('${escapedName}')">
+        <button class="vscode-btn" onclick="readSymbolFromDevice('${jsName}')">
           <i class="codicon codicon-refresh"></i> ${t('symbols.read_from_device', 'Read from Device')}
         </button>
-        <button class="vscode-btn secondary" onclick="writeSymbolToDevice('${escapedName}')">
+        <button class="vscode-btn secondary" onclick="writeSymbolToDevice('${jsName}')">
           <i class="codicon codicon-cloud-upload"></i> ${t('symbols.write_to_device', 'Write to Device')}
         </button>
-        <button class="vscode-btn secondary" onclick="saveSymbolData('${escapedName}')">
+        <button class="vscode-btn secondary" onclick="saveSymbolData('${jsName}')">
           <i class="codicon codicon-save"></i> ${t('symbols.save_to_file', 'Save')}
         </button>
         ${derefCheckbox}
         <div class="sym-auto-read">
           <button class="vscode-btn secondary sym-auto-read-toggle" id="symAutoReadBtn_${escapedName}"
-            onclick="toggleAutoRead('${escapedName}')"
+            onclick="toggleAutoRead('${jsName}')"
             title="${t('symbols.auto_read_hint', 'Toggle periodic auto-read')}">
             <i class="codicon codicon-sync"></i> ${t('symbols.auto_read', 'Auto')}
           </button>
@@ -387,8 +378,8 @@ function _renderTreeNode(member, hexData, isBss, gdbValues, depth) {
     );
     const hex = _extractFieldHex(hexData, member.offset, member.size);
     displayValue = decoded
-      ? `<span class="sym-tree-value"${editAttrs}>${_escapeHtml(decoded)}</span> <span class="sym-hex-hint">(${hex})</span>`
-      : `<span class="sym-tree-value sym-tree-hex"${editAttrs}>${hex}</span>`;
+      ? `<span class="sym-tree-value"${editAttrs}>${_escapeHtml(decoded)}</span> <span class="sym-hex-hint">(${_escapeHtml(hex)})</span>`
+      : `<span class="sym-tree-value sym-tree-hex"${editAttrs}>${_escapeHtml(hex)}</span>`;
   } else if (isBss) {
     displayValue = `<span class="sym-tree-value sym-tree-no-data"><em>${t('symbols.needs_device_read', 'needs device read')}</em></span>`;
   } else {
@@ -754,29 +745,40 @@ function _formatHexDump(hexData) {
     let ascii = '';
     for (let j = i; j < i + 32 && j < hexData.length; j += 2) {
       const b = parseInt(hexData.slice(j, j + 2), 16);
-      ascii += b >= 32 && b < 127 ? String.fromCharCode(b) : '.';
+      ascii += b >= 32 && b < 127 ? _escapeHtml(String.fromCharCode(b)) : '.';
     }
-    lines.push(`0x${offset}: ${hexPart.padEnd(48)}  ${ascii}`);
+    lines.push(`0x${offset}: ${_escapeHtml(hexPart.padEnd(48))}  ${ascii}`);
   }
   return lines.join('\n');
 }
 
+/**
+ * Escape text for HTML text and for quoted attribute values.
+ */
 function _escapeHtml(text) {
   const div = document.createElement('div');
   div.textContent = text || '';
-  return div.innerHTML;
+  return div.innerHTML.replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
 /**
- * Escape a value for safe embedding inside a single-quoted inline handler
- * attribute (onclick="fn('...')"). Symbol names are normally clean C
- * identifiers, but guard against quotes/backslashes just in case.
+ * Escape a value for a single-quoted string inside an inline handler
+ * attribute (onclick="fn('...')"). Names come from the ELF (any bytes but
+ * NUL), so both layers are escaped: first as a JS string, then as HTML,
+ * because the HTML parser decodes entities before the handler is parsed
+ * (an unescaped "&#39;" in a name would otherwise close the JS string).
  */
 function _escapeAttr(text) {
   return String(text == null ? '' : text)
     .replace(/\\/g, '\\\\')
     .replace(/'/g, "\\'")
-    .replace(/"/g, '&quot;');
+    .replace(/\r/g, '\\r')
+    .replace(/\n/g, '\\n')
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 /* ===========================
@@ -952,14 +954,14 @@ async function searchSymbols() {
           return `
         <div class="symbol-item" onclick="onSymbolClick('${escName}', '${escAddr}', '${t3}')" ondblclick="onSymbolDblClick('${escName}', '${escAddr}', '${t3}')" oncontextmenu="showSymbolContextMenu(event, '${escName}', '${escAddr}', '${t3}')">
           <i class="codicon ${cfg.icon} symbol-icon"${colorStyle}></i>
-          <span class="symbol-name">${sym.name}</span>
-          <span class="symbol-addr">${sym.addr}</span>
+          <span class="symbol-name">${_escapeHtml(sym.name)}</span>
+          <span class="symbol-addr">${_escapeHtml(sym.addr)}</span>
         </div>
       `;
         })
         .join('');
     } else if (data.error) {
-      list.innerHTML = `<div style="padding: 8px; font-size: 11px; opacity: 0.7; color: #f44336;">${data.error}</div>`;
+      list.innerHTML = `<div style="padding: 8px; font-size: 11px; opacity: 0.7; color: #f44336;">${_escapeHtml(data.error)}</div>`;
     } else {
       const hint = isAddrSearch
         ? t('panels.no_symbols_at_addr', 'No symbols found at this address')
@@ -967,7 +969,7 @@ async function searchSymbols() {
       list.innerHTML = `<div style="padding: 8px; font-size: 11px; opacity: 0.7;">${hint}</div>`;
     }
   } catch (e) {
-    list.innerHTML = `<div style="padding: 8px; font-size: 11px; opacity: 0.7; color: #f44336;">${t('panels.search_error', 'Error: {{message}}', { message: e.message })}</div>`;
+    list.innerHTML = `<div style="padding: 8px; font-size: 11px; opacity: 0.7; color: #f44336;">${_escapeHtml(t('panels.search_error', 'Error: {{message}}', { message: e.message }))}</div>`;
   }
 }
 
@@ -1306,21 +1308,11 @@ async function readMemoryAddress(addrStr, size) {
     });
 
     const tabsHeader = document.getElementById('editorTabsHeader');
-    const tabDiv = document.createElement('div');
-    tabDiv.className = 'tab';
-    tabDiv.setAttribute('data-tab', tabId);
-    tabDiv.innerHTML = `
-      <i class="codicon codicon-file-binary tab-icon" style="color: #c586c0;"></i>
-      <span>${tabTitle}</span>
-      <div class="tab-close" onclick="closeTab('${tabId}', event)"><i class="codicon codicon-close"></i></div>
-    `;
-    tabDiv.onclick = () => switchEditorTab(tabId);
-    tabDiv.onmousedown = (e) => {
-      if (e.button === 1) {
-        e.preventDefault();
-        closeTab(tabId, e);
-      }
-    };
+    const tabDiv = createEditorTabHeader(tabId, {
+      icon: 'codicon-file-binary',
+      color: '#c586c0',
+      title: tabTitle,
+    });
     tabsHeader.appendChild(tabDiv);
 
     const tabsContent = document.querySelector('.editor-tabs-content');
@@ -1332,10 +1324,10 @@ async function readMemoryAddress(addrStr, size) {
         <div class="sym-viewer-header">
           <div class="sym-viewer-title">
             <i class="codicon codicon-file-binary sym-viewer-icon"></i>
-            <strong>${data.addr}</strong>
+            <strong>${_escapeHtml(data.addr)}</strong>
           </div>
           <div class="sym-viewer-meta">
-            ${t('symbols.size', 'Size')}: ${data.size} ${t('symbols.bytes', 'bytes')}
+            ${t('symbols.size', 'Size')}: ${_escapeHtml(data.size)} ${t('symbols.bytes', 'bytes')}
           </div>
         </div>
         <div class="sym-viewer-hex">
@@ -1408,6 +1400,7 @@ window._extractFieldHex = _extractFieldHex;
 window._decodeFieldValue = _decodeFieldValue;
 window._formatHexDump = _formatHexDump;
 window._escapeHtml = _escapeHtml;
+window._escapeAttr = _escapeAttr;
 window._renderSymbolValueContent = _renderSymbolValueContent;
 window._renderStructTree = _renderStructTree;
 window._renderTreeNode = _renderTreeNode;
