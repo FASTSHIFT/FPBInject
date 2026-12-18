@@ -1,0 +1,82 @@
+# Build the browser-only (WebSerial) workbench and publish it on GitHub Pages.
+#
+# The site runs the WebServer's own Python code in the browser (Pyodide), so
+# it is rebuilt when any of it changes. It is always built and kept as an
+# artifact. It is deployed only when the repository variable WEBSERIAL_PAGES
+# is "true" and Pages is set to "GitHub Actions" (Settings -> Pages -> Source).
+
+name: WebSerial Pages
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "Tools/WebServer/**"
+      - "pyproject.toml"
+      - ".github/workflows/webserial-pages.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A deployment that started is not cancelled halfway (GitHub's advice for Pages)
+concurrency:
+  group: webserial-pages
+  cancel-in-progress: false
+
+jobs:
+  build:
+    name: Build static site
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      # Pyodide needs JSPI (WebAssembly stack switching): Node 24
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Install package
+        run: pip install -e .
+
+      # Downloads Pyodide and the wheels and checks their SHA-256
+      # (Tools/WebServer/static_build_deps.json)
+      - name: Build
+        run: python -m fpbinject.static_build -o dist/webserial
+
+      # The Python unit tests run in the backend job of ci.yml
+      - name: Test
+        working-directory: Tools/WebServer
+        env:
+          WEBSERIAL_SITE: ${{ github.workspace }}/dist/webserial
+        run: |
+          node tests/test_webserial.js
+          node tests/test_webserial_py.mjs
+
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: dist/webserial
+
+  deploy:
+    name: Deploy to GitHub Pages
+    needs: build
+    if: vars.WEBSERIAL_PAGES == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy
+        id: deployment
+        uses: actions/deploy-pages@v4

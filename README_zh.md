@@ -120,6 +120,14 @@ fpbinject vserial-status    # 查看符号链接路径
 fpbinject vserial-stop      # 停止
 ```
 
+## 纯前端工作台（WebSerial）
+
+工作台也可以构建成一个静态网页，用于无法安装软件的现场：Chrome 或 Edge 通过 Web Serial 直接访问串口，WebServer 自己的 Python 代码在页面里运行（Pyodide），无需安装任何东西。它支持串口终端与日志录制、设备信息与槽位、撤销补丁、吞吐测试、快捷指令、文件传输与 LVGL 图片预览，以及 ELF 符号、DWARF 类型和变量的实时读写。代码注入、反汇编、Watch 表达式以及 CLI/SDK 访问仍需服务端。详见 [WebServer 指南](Docs/WebServer.md#browser-only-build-webserial)。
+
+```bash
+python -m fpbinject.static_build -o dist/webserial
+```
+
 ## 快速开始
 
 ### 1. 编译与烧录固件
