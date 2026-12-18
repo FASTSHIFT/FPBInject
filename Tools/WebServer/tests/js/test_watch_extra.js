@@ -246,6 +246,13 @@ module.exports = function (w) {
       await w.watchRenderAll();
       assertEqual(panel.innerHTML, 'untouched');
     });
+    it('watchRenderAll copes with a list reply that has no watches', async () => {
+      const panel = el('watchPanel');
+      panel.innerHTML = 'untouched';
+      setFetchResponse('/api/watch_expr/list', { success: true });
+      await w.watchRenderAll();
+      assertContains(panel.innerHTML, 'No watch expressions');
+    });
   });
 
   /* ---------------------------------------------------------------- */
@@ -363,6 +370,11 @@ module.exports = function (w) {
 
     it('watchRefreshAll does nothing when listing fails', async () => {
       setFetchResponse('/api/watch_expr/list', { success: false });
+      await w.watchRefreshAll();
+      assertEqual(postsTo('/api/watch_expr/evaluate').length, 0);
+    });
+    it('watchRefreshAll copes with a list reply that has no watches', async () => {
+      setFetchResponse('/api/watch_expr/list', { success: true });
       await w.watchRefreshAll();
       assertEqual(postsTo('/api/watch_expr/evaluate').length, 0);
     });

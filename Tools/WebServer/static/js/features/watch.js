@@ -427,7 +427,8 @@ async function watchRenderAll() {
   const listResult = await watchGetList();
   if (!listResult.success) return;
 
-  if (listResult.watches.length === 0) {
+  const watches = listResult.watches || [];
+  if (watches.length === 0) {
     const noWatchesText =
       typeof t === 'function'
         ? t('watch.no_watches', 'No watch expressions')
@@ -437,7 +438,7 @@ async function watchRenderAll() {
   }
 
   let html = '';
-  for (const w of listResult.watches) {
+  for (const w of watches) {
     const cached = _watchDataCache.get(w.id);
     if (cached && cached.data) {
       html += _buildWatchTreeNode(w.id, w.expr, w.expr, cached.data, 0);
@@ -663,7 +664,7 @@ async function watchRefreshAll() {
   const listResult = await watchGetList();
   if (!listResult.success) return;
 
-  for (const w of listResult.watches) {
+  for (const w of listResult.watches || []) {
     await watchRefreshOne(w.id, w.expr);
   }
 }
