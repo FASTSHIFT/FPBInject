@@ -75,7 +75,11 @@ fpbinject = [
     "templates/**/*.html",
     "static/css/*.css",
     "static/js/**/*.js",
+    "static/js/**/*.mjs",
     "static/js/**/*.json",
+    # Python of the browser build (run in Pyodide by static/js/webserial/)
+    "static/py/**/*.py",
+    "static_build_deps.json",
     "static/js/**/*.css",
     "static/js/lib/**/*.ttf",
     "static/js/lib/**/*.wasm",

@@ -6,7 +6,9 @@
   "scripts": {
     "test": "node tests/test_frontend.js",
     "test:coverage": "node tests/test_frontend.js --coverage",
-    "test:ci": "node tests/test_frontend.js --coverage --ci"
+    "test:ci": "node tests/test_frontend.js --coverage --ci",
+    "test:webserial": "node tests/test_webserial.js",
+    "test:webserial-py": "node tests/test_webserial_py.mjs"
   },
   "devDependencies": {
     "istanbul-lib-coverage": "^3.2.2",

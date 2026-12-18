@@ -71,6 +71,21 @@ if [ -f test_symbols_cpp.cpp ]; then
     fi
 fi
 
+# ── Build test_same_name.elf (statics of the same name in two files) ──
+# The committed copy was linked with zig cc (clang + lld, Python package
+# "ziglang") on a machine without the ARM toolchain:
+#   python -m ziglang cc -target thumb-freestanding-eabi -mcpu=cortex_m4 \
+#     -O1 -g -gdwarf-4 -nostdlib -Wl,--image-base=0x08000000 \
+#     -Wl,--entry=main -o test_same_name.elf test_same_name_a.c test_same_name_b.c
+echo "Building test_same_name.elf..."
+arm-none-eabi-gcc -o test_same_name.elf test_same_name_a.c test_same_name_b.c \
+    -mcpu=cortex-m4 -mthumb -O1 -g -gdwarf-4 \
+    -nostartfiles -nostdlib \
+    -Wl,-Ttext=0x08000000 \
+    -Wl,-Tdata=0x20000000 \
+    -Wl,--entry=main
+echo "  Created test_same_name.elf"
+
 # ── Summary ───────────────────────────────────────────────
 for elf in test_symbols.elf test_symbols_cpp.elf; do
     if [ -f "$elf" ]; then

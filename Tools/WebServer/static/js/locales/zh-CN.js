@@ -670,5 +670,23 @@ window.i18nResources['zh-CN'] = {
       hello_unpatch_hint:
         '这就是 FPB 运行时代码注入的完整流程 — 无需重新烧录即可替换任意函数！',
     },
+
+    // WebSerial 纯前端版
+    webserial: {
+      pick_port: '添加串口',
+      forget_port: '移除此串口',
+      no_ports: '还没有串口，点 + 添加',
+      open_elf: '打开 ELF',
+      close_elf: '关闭 ELF 文件',
+      no_elf: '未加载 ELF',
+      elf_error: '无法读取 ELF 文件',
+      no_inject:
+        '代码注入需要 FPBInject 服务端（编译器）。WebSerial 版只能查看和修改内存。',
+      badge_title: '纯前端版：页面直接访问串口',
+      unsupported:
+        '此浏览器不支持 Web Serial。请用 Chrome 或 Edge（137 及以上）通过 HTTPS 或 localhost 打开。',
+      starting: '正在浏览器中启动 FPBInject 后端（首次访问约下载 7 MB）...',
+      start_failed: '后端无法在此浏览器中启动',
+    },
   },
 };

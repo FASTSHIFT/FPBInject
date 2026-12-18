@@ -1,4 +1,15 @@
 <!-- Scripts - Modular JS -->
+{% if static_mode %}
+<!-- WebSerial build: the WebServer runs in a Python worker (py-worker.mjs);
+     its page side must be in place before any module calls fetch() -->
+<script src="/static/js/webserial/ws-util.js"></script>
+<script src="/static/js/webserial/ws-serial.js"></script>
+<script src="/static/js/webserial/ws-elf.js"></script>
+<script src="/static/js/webserial/ws-logfile.js"></script>
+<script src="/static/js/webserial/ws-icu.js"></script>
+<script src="/static/js/webserial/ws-host.js"></script>
+<script src="/static/js/webserial/ws-static.js"></script>
+{% endif %}
 <!-- i18n -->
 <script src="/static/js/lib/i18next.min.js"></script>
 <script src="/static/js/locales/en.js"></script>

@@ -3,6 +3,11 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    {% if static_mode %}
+    <!-- Browser build: no plugins and no <base> rewriting. A full script-src
+         policy needs the inline on* handlers of the workbench to go first. -->
+    <meta http-equiv="Content-Security-Policy" content="object-src 'none'; base-uri 'none'; form-action 'none'" />
+    {% endif %}
     <title>{% block title %}FPBInject Workbench{% endblock %}</title>
     {% block head %}
     <!-- VS Code Design System -->
