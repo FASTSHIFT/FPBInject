@@ -120,6 +120,14 @@ fpbinject vserial-status    # check the symlink path
 fpbinject vserial-stop      # stop
 ```
 
+## Browser-Only Workbench (WebSerial)
+
+The workbench also builds as a static web page for on-site work: Chrome or Edge open the serial port through Web Serial, and the WebServer's own Python code runs in the page (Pyodide), so nothing is installed. It covers the serial terminal and log file, device info and slots, unpatch, the throughput test, quick commands, file transfer with LVGL image preview, and ELF symbols with DWARF types and live variable read/write. Code injection, disassembly, watch expressions and CLI/SDK access need the server. See [WebServer Guide](Docs/WebServer.md#browser-only-build-webserial).
+
+```bash
+python -m fpbinject.static_build -o dist/webserial
+```
+
 ## Quick Start
 
 ### 1. Build & Flash Firmware

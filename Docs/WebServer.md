@@ -182,6 +182,109 @@ call these endpoints, so prefer them over scripting the API directly.
 The UI receives logs through `GET /api/logs/stream` (server-sent events).
 There is no WebSocket endpoint.
 
+## Browser-only build (WebSerial)
+
+The workbench can also run without the server, as a static page that opens
+the serial port itself through the [Web Serial API](https://developer.mozilla.org/docs/Web/API/Web_Serial_API).
+Nothing needs to be installed on the computer that uses it.
+
+It is meant for on-site work where nothing can be installed: connect, the
+terminal and logs, device info, file transfer, memory and ELF symbols. It is
+not a replacement for the server: there is no code injection (no compiler),
+and the CLI, the SDK and AI tools cannot reach it (they talk to the server's
+HTTP API; this page listens on nothing, and the browser lets one page use a
+port at a time).
+
+```bash
+python -m fpbinject.static_build -o dist/webserial
+python3 -m http.server 8000 --bind 127.0.0.1 --directory dist/webserial
+# open http://127.0.0.1:8000 in Chrome or Edge
+```
+
+The build downloads Pyodide and the Flask wheels once into a cache and checks
+each file against the SHA-256 in `static_build_deps.json` (`--offline` uses
+the cache only). An existing output directory must be empty or an earlier
+build (it has a `.fpbinject-webserial` file); the build then replaces only
+its own `index.html`, `.nojekyll` and `static/`, so a Pages checkout keeps
+its `.git` and `CNAME`.
+
+**How it works.** The page is the normal workbench. It starts a Web Worker
+that runs this WebServer's own Python code (the Flask app, `serial_protocol.py`,
+`file_transfer.py`, the symbol routes) in [Pyodide](https://pyodide.org), and
+sends its `/api/...` requests there. There is no second implementation of the
+protocol: a fix in the Python code is in the next build of the page. What the
+browser does differently is small and lives in `static/py/fpb_browser/` and
+`static/js/webserial/`:
+
+| Server | Browser build |
+|--------|---------------|
+| pyserial | `serial_port.py`: the same calls, over the page's Web Serial port |
+| threads | `green.py`: each thread is a task with stack switching (JSPI); locks, events and queues wait on promises |
+| `nm`, GDB, `strings` | `elf.py`: the ELF and DWARF reader in JavaScript (`ws-elf.js`, `ws-dwarf.js`) behind the same functions |
+| config file | IndexedDB (the worker's `/persist`) |
+| log file path | a file picked in the browser |
+| `icu` CLI (LVGL preview) | `icu_lib` in WebAssembly (`Tools/icu_wasm`) |
+
+Web Serial and stack switching need Chrome or Edge 137 or later, on HTTPS or
+`localhost`. The first visit downloads about 7 MB (Python and its standard
+library); the browser caches it. The port list holds the ports you allowed
+this page to use, by adapter name (CH340, CP210x, FTDI, ST-Link, ...). Click
+**+** to allow another one in the browser's chooser, or press **Connect** with
+no port yet; the bin button makes the browser forget the selected port.
+
+All third-party JavaScript libraries are in `static/js/lib` (see its README),
+so the page needs no network access once it is loaded.
+
+**ELF**: click **Open ELF** in the SYMBOLS panel (or drop the file on it).
+The file is copied into the worker and kept in IndexedDB, so it is still
+loaded after a reload. It gives the symbol search, slot function names, the
+build-time check against the device, and a variable's value from the ELF or
+read live from the device, with C types, struct layouts and decoded fields
+from the DWARF debug info. In Chrome and Edge the page keeps a handle to the
+file, so after a rebuild it asks to reload the ELF, as the server's ELF
+watcher does. There is no disassembler: the function view lists the raw
+Thumb halfwords.
+
+**Statics of the same name** (`static int counter` in two files) are listed
+once each in the symbol search, as `counter@0x20000010` with their source
+file, in the server and in this build. Reading or writing by the bare name
+is refused with the list; `name@0xADDR` picks one.
+
+**Log file**: tick *Record Serial Logs* in the Logging settings. Chrome and
+Edge ask where to save; the file is brought up to date every 5 seconds (and
+when the tab is closed). Other browsers keep the newest 32 MB in memory and
+download them when recording stops.
+
+| Works | Not available (needs the host) |
+|-------|--------------------------------|
+| Connect, serial terminal, tool log, log file | Code injection (manual and auto), patch editor |
+| Device info, slots, enable/disable, unpatch, throughput test | Disassembly, decompile |
+| File transfer (list, upload, download, rename, delete, mkdir) with CRC checks, LVGL preview | Watch expressions |
+| Quick commands | Virtual serial, GDB server |
+| ELF symbols, DWARF types and struct values, live read/write, ELF reload | CLI, SDK and AI access, remote access, token auth, mDNS |
+| Memory read/write API, transfer and UI settings | |
+
+Limits of the browser:
+
+- **DTR/RTS**: the server sets them before opening the port; Web Serial can
+  only set them after `open()`, which raises both. A board that resets on
+  DTR/RTS may reset when you connect. With hardware flow control the browser
+  drives RTS itself.
+- **C++ names**: symbols are searched by their mangled name (`_ZN3HAL9GPIO_ReadEm`);
+  the server also offers the demangled `HAL::GPIO_Read`.
+- **Compressed debug info** (`-gz`) is not read; the symbols still work.
+- **Same origin**: on `github.io` the serial permission and the stored
+  settings belong to the user's whole `*.github.io` site, shared with their
+  other projects there. A custom domain (or self-hosting) keeps them apart.
+  The page sets a small Content-Security-Policy (`object-src`, `base-uri`,
+  `form-action`); a full `script-src` policy needs the workbench's inline
+  `on*` handlers to go first.
+
+`.github/workflows/webserial-pages.yml` builds the site on pushes to `main`
+that change `Tools/WebServer/` (the Python code runs in the page too), runs
+its tests, and publishes it on GitHub Pages when the repository variable
+`WEBSERIAL_PAGES` is `true` (set Pages' source to *GitHub Actions*).
+
 ## Troubleshooting
 
 ### Connection issues

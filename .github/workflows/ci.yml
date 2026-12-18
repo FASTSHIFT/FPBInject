@@ -228,6 +228,22 @@ jobs:
           node tests/test_frontend.js --coverage --ci --threshold 92
           echo "✅ Frontend tests passed!"
 
+      # The browser build runs this WebServer's Python in Pyodide, which
+      # needs JSPI (WebAssembly stack switching): Node 24 for these tests
+      - name: Set up Node.js 24 (WebSerial build)
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+
+      - name: Run WebSerial (browser-only build) tests
+        working-directory: Tools/WebServer
+        env:
+          WEBSERIAL_SITE: ${{ runner.temp }}/webserial
+        run: |
+          node tests/test_webserial.js
+          python -m fpbinject.static_build -o "$WEBSERIAL_SITE"
+          node tests/test_webserial_py.mjs
+
       - name: Upload coverage report
         uses: actions/upload-artifact@v4
         if: always()
