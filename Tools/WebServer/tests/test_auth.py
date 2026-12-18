@@ -186,53 +186,22 @@ class TestSecurityHardening(unittest.TestCase):
         self.assertIn("default-src 'self'", csp)
         self.assertIn("script-src", csp)
         self.assertIn("connect-src 'self'", csp)
-        # CDN whitelist for codicon/xterm/highlight.js
-        self.assertIn("https://cdn.jsdelivr.net", csp)
+        # libraries are vendored: no third-party origin may be allowed
+        self.assertNotIn("http", csp)
 
-    def test_csp_allows_cdn_resources(self):
-        """CSP must whitelist cdn.jsdelivr.net in script/style/font directives.
+    def test_csp_has_no_third_party_origin(self):
+        """No directive may list another origin.
 
-        base.html loads codicon fonts, xterm.js, highlight.js, and ace editor
-        from cdn.jsdelivr.net. If CSP doesn't whitelist this domain in the
-        correct directives, these resources will be blocked by the browser.
-
-        This test was added after a regression where CSP blocked codicon fonts,
-        causing all sidebar icons to disappear.
+        codicon, xterm, Ace and highlight.js are served from static/js/lib.
+        A CDN entry (jsdelivr serves any npm or GitHub file) would let an
+        injected tag load attacker-chosen code.
         """
         resp = self.client.get("/test")
         csp = resp.headers.get("Content-Security-Policy", "")
-
-        # Parse CSP directives into a dict
-        directives = {}
         for part in csp.split(";"):
-            part = part.strip()
-            if not part:
-                continue
-            tokens = part.split()
-            directives[tokens[0]] = tokens[1:]
-
-        cdn = "https://cdn.jsdelivr.net"
-
-        # script-src: xterm.js, highlight.js, ace editor loaded from CDN
-        self.assertIn(
-            cdn,
-            directives.get("script-src", []),
-            "CDN missing from script-src — will block xterm/ace/highlight.js",
-        )
-
-        # style-src: codicon CSS, xterm CSS loaded from CDN
-        self.assertIn(
-            cdn,
-            directives.get("style-src", []),
-            "CDN missing from style-src — will block codicon/xterm CSS",
-        )
-
-        # font-src: codicon woff2 font loaded from CDN
-        self.assertIn(
-            cdn,
-            directives.get("font-src", []),
-            "CDN missing from font-src — will block codicon icon font",
-        )
+            for token in part.split()[1:]:
+                self.assertNotRegex(token, r"^https?:|\.", part)
+        self.assertNotIn("jsdelivr", csp)
 
     def test_csp_allows_blob_urls(self):
         """CSP must allow blob: URLs for file download and image preview.
@@ -253,30 +222,11 @@ class TestSecurityHardening(unittest.TestCase):
             "blob: missing from CSP — will break file downloads and image previews",
         )
 
-    def test_csp_worker_src_allows_cdn(self):
-        """CSP worker-src must allow CDN for Ace editor syntax checking.
-
-        Ace editor loads worker-c_cpp.js from cdn.jsdelivr.net for
-        C/C++ syntax checking. Without CDN in worker-src, the worker
-        silently fails and syntax checking is disabled.
-        """
+    def test_csp_worker_src_is_local(self):
+        """Ace workers are served by this server (or built from a blob:)."""
         resp = self.client.get("/test")
         csp = resp.headers.get("Content-Security-Policy", "")
-
-        directives = {}
-        for part in csp.split(";"):
-            part = part.strip()
-            if not part:
-                continue
-            tokens = part.split()
-            directives[tokens[0]] = tokens[1:]
-
-        worker_src = directives.get("worker-src", [])
-        self.assertIn(
-            "https://cdn.jsdelivr.net",
-            worker_src,
-            "CDN missing from worker-src — Ace editor syntax checking will fail",
-        )
+        self.assertIn("worker-src 'self' blob:", csp)
 
     def test_referrer_policy_header_present(self):
         """Referrer-Policy header should be set."""

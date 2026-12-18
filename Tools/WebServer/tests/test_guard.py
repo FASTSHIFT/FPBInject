@@ -112,3 +112,26 @@ class TestHostname(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSecurityHeaders(unittest.TestCase):
+    def test_headers_without_token_auth(self):
+        # --no-auth mode: init_auth is not called, the headers still apply
+        app = main.create_app()
+        resp = app.test_client().get("/")
+        self.assertEqual(resp.headers.get("X-Frame-Options"), "SAMEORIGIN")
+        self.assertEqual(resp.headers.get("X-Content-Type-Options"), "nosniff")
+        csp = resp.headers.get("Content-Security-Policy", "")
+        self.assertIn("default-src 'self'", csp)
+        self.assertNotIn("jsdelivr", csp)
+
+    def test_headers_on_refused_request(self):
+        app = main.create_app()
+        resp = app.test_client().get("/api/status", headers={"Origin": "http://x.test"})
+        self.assertEqual(resp.status_code, 403)
+        self.assertIn("Content-Security-Policy", resp.headers)
+
+    def test_headers_added_once(self):
+        app = main.create_app(auth_token="tok")
+        resp = app.test_client().get("/")
+        self.assertEqual(len(resp.headers.getlist("Content-Security-Policy")), 1)

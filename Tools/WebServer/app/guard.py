@@ -22,6 +22,10 @@ another tab must not be able to use that. Two checks run before any route:
 
 There is no CORS: nothing but the page this server serves calls the API from
 a browser.
+
+``init_security_headers`` adds the CSP and the other response headers, with or
+without token auth. Every script, style, font and worker is served by this
+server (libraries are vendored under static/js/lib), so no CDN is allowed.
 """
 
 import logging
@@ -83,6 +87,7 @@ def _cross_origin() -> bool:
 
 def init_request_guard(app):
     """Register the Host and Origin checks. Call before ``init_auth``."""
+    init_security_headers(app)
 
     @app.before_request
     def guard_request():
@@ -93,3 +98,29 @@ def init_request_guard(app):
             if _cross_origin():
                 return _forbidden("cross-origin")
         return None
+
+
+CONTENT_SECURITY_POLICY = (
+    "default-src 'self'; "
+    "script-src 'self' 'unsafe-inline'; "
+    "style-src 'self' 'unsafe-inline'; "
+    "img-src 'self' data: blob:; "
+    "connect-src 'self'; "
+    "font-src 'self'; "
+    "worker-src 'self' blob:"
+)
+
+
+def init_security_headers(app):
+    """Add the security headers to every response (once per app)."""
+    if app.extensions.get("fpbinject_security_headers"):
+        return
+    app.extensions["fpbinject_security_headers"] = True
+
+    @app.after_request
+    def add_security_headers(response):
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["X-Frame-Options"] = "SAMEORIGIN"
+        response.headers["Referrer-Policy"] = "same-origin"
+        response.headers["Content-Security-Policy"] = CONTENT_SECURITY_POLICY
+        return response

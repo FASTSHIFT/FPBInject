@@ -24,6 +24,7 @@ import logging
 from flask import request, after_this_request, jsonify, Response
 
 from fpbinject.app.auto_ban import AutoBanEngine
+from fpbinject.app.guard import init_security_headers
 
 logger = logging.getLogger(__name__)
 
@@ -137,19 +138,4 @@ def init_auth(app, token):
                 )
                 return response
 
-    @app.after_request
-    def add_security_headers(response):
-        """Add security headers to all responses."""
-        response.headers["X-Content-Type-Options"] = "nosniff"
-        response.headers["X-Frame-Options"] = "SAMEORIGIN"
-        response.headers["Referrer-Policy"] = "same-origin"
-        response.headers["Content-Security-Policy"] = (
-            "default-src 'self'; "
-            "script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-            "style-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; "
-            "img-src 'self' data: blob:; "
-            "connect-src 'self'; "
-            "font-src 'self' https://cdn.jsdelivr.net; "
-            "worker-src 'self' blob: https://cdn.jsdelivr.net"
-        )
-        return response
+    init_security_headers(app)
