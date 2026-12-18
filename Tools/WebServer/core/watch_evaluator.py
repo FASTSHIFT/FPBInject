@@ -15,6 +15,8 @@ member access, and enum display.
 import logging
 import re
 
+from fpbinject.core.gdb_safe import UnsafeGdbInput, check_expr, check_symbol
+
 logger = logging.getLogger(__name__)
 
 # Security limits
@@ -52,6 +54,12 @@ class WatchEvaluator:
         first_word = expr.split()[0].lower() if expr.split() else ""
         if first_word in _BLACKLISTED_COMMANDS:
             return {"error": f"Forbidden command: {first_word}"}
+
+        # The text is evaluated by GDB: refuse assignment, calls, $_ functions
+        try:
+            check_expr(expr)
+        except UnsafeGdbInput as e:
+            return {"error": f"Unsupported expression: {e}"}
 
         # Check for array slice syntax: ((T *)ADDR)[start:count] or [count]
         slice_match = re.search(r"\[(\d+)?:(\d+)\]\s*$", expr)
@@ -105,6 +113,10 @@ class WatchEvaluator:
         """
         if not type_name or not type_name.rstrip().endswith("*"):
             return {"error": "Not a pointer type"}
+        try:
+            check_symbol(type_name)
+        except UnsafeGdbInput as e:
+            return {"error": f"Unsupported type: {e}"}
 
         target_type = type_name.rstrip()
         # Remove trailing '*' and whitespace
@@ -277,6 +289,10 @@ class WatchEvaluator:
         Returns:
             str: enum name or None
         """
+        try:
+            check_symbol(type_name)
+        except UnsafeGdbInput:
+            return None
         output = self._gdb.execute(f"ptype {type_name}")
         if not output:
             return None

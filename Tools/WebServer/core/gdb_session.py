@@ -25,6 +25,12 @@ from typing import Dict, List, Optional, Tuple
 
 from pygdbmi.IoManager import IoManager
 
+from fpbinject.core.gdb_safe import (
+    UnsafeGdbInput,
+    check_expr,
+    check_symbol,
+    quote_mi,
+)
 from fpbinject.utils.toolchain import get_tool_path, get_subprocess_env
 
 logger = logging.getLogger(__name__)
@@ -40,6 +46,16 @@ GDB_CMD_TIMEOUT = 10.0
 
 # Timeout for GDB startup + ELF loading (seconds)
 GDB_STARTUP_TIMEOUT = 30.0
+
+
+def _accepts(check, text) -> bool:
+    """True if ``check`` accepts ``text``; a refusal is logged, not raised."""
+    try:
+        check(text)
+        return True
+    except UnsafeGdbInput as e:
+        logger.warning(f"[GDB] input refused: {e}: {text!r}")
+        return False
 
 
 class GDBSession:
@@ -263,7 +279,7 @@ class GDBSession:
 
     def lookup_symbol(self, sym_name: str) -> Optional[dict]:
         """Look up a symbol by name. Returns symbol info dict or None."""
-        if not self.is_alive:
+        if not self.is_alive or not _accepts(check_symbol, sym_name):
             return None
         with self._lock:
             return self._lookup_symbol_impl(sym_name)
@@ -278,14 +294,14 @@ class GDBSession:
 
     def get_struct_layout(self, sym_name: str) -> Optional[List[dict]]:
         """Get struct member layout via 'ptype /o'. Returns member list or None."""
-        if not self.is_alive:
+        if not self.is_alive or not _accepts(check_symbol, sym_name):
             return None
         with self._lock:
             return self._get_struct_layout_impl(sym_name)
 
     def get_sizeof(self, type_or_sym: str) -> int:
         """Get size of a type or symbol. Returns 0 on failure."""
-        if not self.is_alive:
+        if not self.is_alive or not _accepts(check_symbol, type_or_sym):
             return 0
         with self._lock:
             return self._get_sizeof(type_or_sym)
@@ -299,7 +315,7 @@ class GDBSession:
 
     def read_symbol_value(self, sym_name: str) -> Optional[bytes]:
         """Read raw bytes of a symbol's initial value from the ELF."""
-        if not self.is_alive:
+        if not self.is_alive or not _accepts(check_symbol, sym_name):
             return None
         with self._lock:
             return self._read_symbol_value_impl(sym_name)
@@ -314,7 +330,7 @@ class GDBSession:
             Function signature string (e.g., "void digitalWrite(uint8_t, uint8_t)")
             or None if not found or not a function.
         """
-        if not self.is_alive:
+        if not self.is_alive or not _accepts(check_symbol, func_name):
             return None
         with self._lock:
             return self._get_function_signature_impl(func_name)
@@ -356,7 +372,7 @@ class GDBSession:
         Returns:
             (raw_bytes, struct_layout) — either may be None.
         """
-        if not self.is_alive:
+        if not self.is_alive or not _accepts(check_symbol, sym_name):
             return None, None
         with self._lock:
             raw = self._read_symbol_value_impl(sym_name)
@@ -383,8 +399,11 @@ class GDBSession:
         if not self._io:
             return None
 
-        escaped = cmd.replace('"', '\\"')
-        mi_cmd = f'-interpreter-exec console "{escaped}"'
+        try:
+            mi_cmd = f"-interpreter-exec console {quote_mi(cmd)}"
+        except UnsafeGdbInput as e:
+            logger.error(f"GDB command refused: {e}: {cmd!r}")
+            return None
         try:
             responses = self._io.write(
                 mi_cmd,
@@ -902,7 +921,8 @@ class GDBSession:
         Returns dict mapping field_name -> value (int/float/str/dict/list),
         or None on failure.
         """
-        if not self.is_alive:
+        # json-print evaluates the text as an expression
+        if not self.is_alive or not _accepts(check_expr, sym_name):
             return None
         with self._lock:
             return self._parse_struct_values_impl(sym_name, addr)
