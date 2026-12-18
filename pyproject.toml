@@ -77,4 +77,7 @@ fpbinject = [
     "static/js/**/*.js",
     "static/js/**/*.json",
     "static/js/**/*.css",
+    "static/js/lib/**/*.ttf",
+    "static/js/lib/**/LICENSE*",
+    "static/js/lib/README.md",
 ]

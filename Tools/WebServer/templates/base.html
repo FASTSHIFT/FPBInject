@@ -8,24 +8,23 @@
     <!-- VS Code Design System -->
     <link rel="stylesheet" href="/static/css/workbench.css" />
     <link rel="stylesheet" href="/static/css/tutorial.css" />
+    <!-- Third-party libraries, vendored in static/js/lib (see its README.md) so the
+         workbench also works offline -->
     <!-- Codicons -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@vscode/codicons@0.0.32/dist/codicon.min.css" />
+    <link rel="stylesheet" href="/static/js/lib/codicons/codicon.css" />
     <!-- xterm.js -->
-    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css" />
-    <script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.min.js"></script>
+    <link rel="stylesheet" href="/static/js/lib/xterm/xterm.css" />
+    <script src="/static/js/lib/xterm/xterm.js"></script>
+    <script src="/static/js/lib/xterm/xterm-addon-fit.js"></script>
     <!-- highlight.js -->
-    <link
-      rel="stylesheet"
-      href="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/styles/vs2015.min.css"
-    />
-    <script src="https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.9.0/build/highlight.min.js"></script>
-    <!-- Ace Editor -->
-    <script src="https://cdn.jsdelivr.net/npm/ace-builds@1.32.6/src-min-noconflict/ace.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/ace-builds@1.32.6/src-min-noconflict/mode-c_cpp.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/ace-builds@1.32.6/src-min-noconflict/mode-assembly_x86.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/ace-builds@1.32.6/src-min-noconflict/theme-tomorrow_night.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/ace-builds@1.32.6/src-min-noconflict/theme-tomorrow.min.js"></script>
+    <link rel="stylesheet" href="/static/js/lib/highlight/vs2015.min.css" />
+    <script src="/static/js/lib/highlight/highlight.min.js"></script>
+    <!-- Ace Editor (other modes, themes and workers load from the same folder) -->
+    <script src="/static/js/lib/ace/ace.js"></script>
+    <script src="/static/js/lib/ace/mode-c_cpp.js"></script>
+    <script src="/static/js/lib/ace/mode-assembly_x86.js"></script>
+    <script src="/static/js/lib/ace/theme-tomorrow_night.js"></script>
+    <script src="/static/js/lib/ace/theme-tomorrow.js"></script>
     <!-- js-beautify for C code formatting -->
     <script src="/static/js/lib/beautify.min.js"></script>
     {% endblock %}
