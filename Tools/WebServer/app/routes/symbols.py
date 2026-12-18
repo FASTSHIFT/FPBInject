@@ -17,6 +17,7 @@ from flask import Blueprint, jsonify, request, Response
 
 from fpbinject.app.utils.device_op import with_fl_exit
 from fpbinject.app.utils.sse import sse_response
+from fpbinject.app.utils.symbol_spec import expand_search_results, resolve_symbol
 from fpbinject.core.config_schema import DEFAULT_DOWNLOAD_CHUNK_SIZE
 from fpbinject.core.state import state
 from fpbinject.services.device_worker import run_in_device_worker
@@ -519,7 +520,7 @@ def api_search_symbols():
             )
 
         matched.sort(key=lambda x: x["name"])
-        symbol_list = matched[:limit]
+        symbol_list = expand_search_results(matched[:limit])
     except Exception as e:
         return jsonify(
             {
@@ -794,7 +795,9 @@ def api_get_symbol_value():
     gdb_ok = is_gdb_available(state)
 
     # Look up symbol info — works with nm cache even without GDB
-    sym_info = _lookup_symbol(sym_name)
+    sym_info, gdb_name, spec_error = resolve_symbol(sym_name, _lookup_symbol)
+    if spec_error:
+        return jsonify(spec_error)
     t_lookup = time.time()
     logger.info(f"[value] Symbol lookup '{sym_name}': {t_lookup - t_start:.2f}s")
     if not sym_info:
@@ -821,7 +824,7 @@ def api_get_symbol_value():
     read_mode = "read_symbol_value"
     if gdb_ok and state.gdb_session:
         if is_pointer:
-            raw_data = state.gdb_session.read_symbol_value(sym_name)
+            raw_data = state.gdb_session.read_symbol_value(gdb_name)
             t_read = time.time()
             logger.info(f"[value] read_symbol_value: {t_read - t_lookup:.2f}s")
             hex_data = raw_data.hex() if raw_data else None
@@ -834,19 +837,19 @@ def api_get_symbol_value():
                     f"[value] skip struct layout for large symbol '{sym_name}' "
                     f"(size={size} > {MAX_LAYOUT_ANALYSIS_SIZE})"
                 )
-                raw_data = state.gdb_session.read_symbol_value(sym_name)
+                raw_data = state.gdb_session.read_symbol_value(gdb_name)
                 struct_layout = None
                 read_mode = "read_symbol_value"
             else:
                 raw_data, struct_layout = (
-                    state.gdb_session.read_symbol_value_and_layout(sym_name)
+                    state.gdb_session.read_symbol_value_and_layout(gdb_name)
                 )
                 read_mode = "read_symbol_value_and_layout"
             t_read = time.time()
             logger.info(f"[value] {read_mode}: {t_read - t_lookup:.2f}s")
             hex_data = raw_data.hex() if raw_data else None
             if struct_layout:
-                gdb_values = _get_gdb_values(sym_name, addr, struct_layout)
+                gdb_values = _get_gdb_values(gdb_name, addr, struct_layout)
             t_struct = time.time()
             logger.info(f"[value] get_gdb_values: {t_struct - t_read:.2f}s")
     else:
@@ -905,7 +908,9 @@ def api_read_symbol_from_device():
         return jsonify({"success": False, "error": "ELF file not found"})
 
     # Look up symbol info (cached or streaming)
-    sym_info = _lookup_symbol(sym_name)
+    sym_info, gdb_name, spec_error = resolve_symbol(sym_name, _lookup_symbol)
+    if spec_error:
+        return jsonify(spec_error)
     t_lookup = time.time()
     if t_lookup - t_start > 1.0:
         logger.warning(f"Symbol lookup for '{sym_name}' took {t_lookup - t_start:.1f}s")
@@ -956,7 +961,7 @@ def api_read_symbol_from_device():
                     f"(size={size} > {MAX_LAYOUT_ANALYSIS_SIZE})"
                 )
             else:
-                struct_layout = _get_struct_layout_cached(sym_name)
+                struct_layout = _get_struct_layout_cached(gdb_name)
                 if struct_layout:
                     gdb_values = _decode_struct_values(struct_layout, hex_data)
 
@@ -999,7 +1004,7 @@ def api_read_symbol_from_device():
                 if is_gdb_available(state) and state.gdb_session:
                     target_size = state.gdb_session.get_sizeof(pointer_target)
                     if target_size > 0:
-                        target_layout = state.gdb_session.get_struct_layout(sym_name)
+                        target_layout = state.gdb_session.get_struct_layout(gdb_name)
 
                 if target_size > 0:
                     deref_timeout = _dynamic_timeout(target_size)
@@ -1065,7 +1070,9 @@ def api_read_symbol_stream():
     if not device.elf_path or not os.path.exists(device.elf_path):
         return jsonify({"success": False, "error": "ELF file not found"})
 
-    sym_info = _lookup_symbol(sym_name)
+    sym_info, gdb_name, spec_error = resolve_symbol(sym_name, _lookup_symbol)
+    if spec_error:
+        return jsonify(spec_error)
     if not sym_info:
         return jsonify({"success": False, "error": f"Symbol '{sym_name}' not found"})
 
@@ -1174,7 +1181,7 @@ def api_read_symbol_stream():
                         f"(size={size} > {MAX_LAYOUT_ANALYSIS_SIZE})"
                     )
                 else:
-                    struct_layout = _get_struct_layout_cached(sym_name)
+                    struct_layout = _get_struct_layout_cached(gdb_name)
                     if struct_layout:
                         gdb_values = _decode_struct_values(struct_layout, hex_data)
 
@@ -1240,7 +1247,9 @@ def api_write_symbol_to_device():
         return jsonify({"success": False, "error": "ELF file not found"})
 
     # Look up symbol info (streaming, no full load)
-    sym_info = _lookup_symbol(sym_name)
+    sym_info, gdb_name, spec_error = resolve_symbol(sym_name, _lookup_symbol)
+    if spec_error:
+        return jsonify(spec_error)
     if not sym_info:
         return jsonify({"success": False, "error": f"Symbol '{sym_name}' not found"})
 

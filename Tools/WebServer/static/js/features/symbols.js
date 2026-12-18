@@ -952,7 +952,7 @@ async function searchSymbols() {
           const escName = _escapeAttr(sym.name);
           const escAddr = _escapeAttr(sym.addr);
           return `
-        <div class="symbol-item" onclick="onSymbolClick('${escName}', '${escAddr}', '${t3}')" ondblclick="onSymbolDblClick('${escName}', '${escAddr}', '${t3}')" oncontextmenu="showSymbolContextMenu(event, '${escName}', '${escAddr}', '${t3}')">
+        <div class="symbol-item"${sym.location ? ` title="${_escapeHtml(sym.location)}"` : ''} onclick="onSymbolClick('${escName}', '${escAddr}', '${t3}')" ondblclick="onSymbolDblClick('${escName}', '${escAddr}', '${t3}')" oncontextmenu="showSymbolContextMenu(event, '${escName}', '${escAddr}', '${t3}')">
           <i class="codicon ${cfg.icon} symbol-icon"${colorStyle}></i>
           <span class="symbol-name">${_escapeHtml(sym.name)}</span>
           <span class="symbol-addr">${_escapeHtml(sym.addr)}</span>
