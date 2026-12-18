@@ -921,8 +921,9 @@ class GDBSession:
         Returns dict mapping field_name -> value (int/float/str/dict/list),
         or None on failure.
         """
-        # json-print evaluates the text as an expression
-        if not self.is_alive or not _accepts(check_expr, sym_name):
+        # The name is only given to whatis here; json-print evaluates text and
+        # is guarded in _try_json_print.
+        if not self.is_alive or not _accepts(check_symbol, sym_name):
             return None
         with self._lock:
             return self._parse_struct_values_impl(sym_name, addr)
@@ -967,6 +968,9 @@ class GDBSession:
 
     def _try_json_print(self, expr: str) -> Optional[dict]:
         """Try json-print with a given expression. Returns dict or None."""
+        # json-print evaluates it: no assignment, calls or $_ functions
+        if not _accepts(check_expr, expr):
+            return None
         output = self._execute_cli(f'json-print "{expr}" 2', timeout=15.0)
         if not output:
             return None

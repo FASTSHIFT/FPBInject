@@ -142,6 +142,7 @@ class TestGDBSessionRefuses(unittest.TestCase):
         self.session._io = MagicMock()
         self.session._proc = MagicMock()
         self.session._proc.poll.return_value = None
+        self.session._alive = True
         self.session._execute_cli = Mock(return_value="")
 
     def test_write_mi_refuses_newline(self):
@@ -166,6 +167,46 @@ class TestGDBSessionRefuses(unittest.TestCase):
         self.assertIsNone(s.parse_struct_values(bad, 0x20000000, "t"))
         self.assertIsNone(s.parse_struct_values("$_shell(1)", 0x20000000, "t"))
         s._execute_cli.assert_not_called()
+
+
+class TestJsonPrintGuard(unittest.TestCase):
+    def setUp(self):
+        self.session = GDBSession("/tmp/fake.elf")
+        self.session._io = MagicMock()
+        self.session._proc = MagicMock()
+        self.session._proc.poll.return_value = None
+        self.session._alive = True
+        self.calls = []
+
+    def run_with(self, whatis_reply):
+        def fake(cmd, timeout=None):
+            self.calls.append(cmd)
+            if cmd.startswith("whatis"):
+                return whatis_reply
+            return ""
+
+        self.session._execute_cli = fake
+        return self.session.parse_struct_values("Foo::get()::inst", 0x20000000, "t")
+
+    def test_unevaluable_name_still_resolves_through_whatis(self):
+        # function-local statics are valid names but not valid expressions:
+        # json-print is not asked for them, the address path is used
+        self.run_with("type = struct foo")
+        self.assertTrue(
+            any(c.startswith("whatis Foo::get()::inst") for c in self.calls)
+        )
+        sent = [c for c in self.calls if c.startswith("json-print")]
+        self.assertEqual(
+            sent,
+            [
+                'json-print "*((struct struct foo *)0x20000000)" 2',
+                'json-print "*((struct foo *)0x20000000)" 2',
+            ],
+        )
+
+    def test_hostile_type_from_gdb_is_not_evaluated(self):
+        self.run_with('type = foo") + $_shell("id')
+        self.assertEqual([c for c in self.calls if c.startswith("json-print")], [])
 
 
 class TestWatchEvaluatorRefuses(unittest.TestCase):
