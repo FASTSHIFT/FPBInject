@@ -675,7 +675,7 @@ window.i18nResources['zh-CN'] = {
     webserial: {
       pick_port: '添加串口',
       forget_port: '移除此串口',
-      no_ports: '还没有串口，点 + 添加',
+      no_ports: '未检测到可用串口，请点击 + 添加',
       open_elf: '打开 ELF',
       close_elf: '关闭 ELF 文件',
       no_elf: '未加载 ELF',

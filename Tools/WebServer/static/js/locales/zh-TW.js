@@ -677,7 +677,7 @@ window.i18nResources['zh-TW'] = {
     webserial: {
       pick_port: '新增序列埠',
       forget_port: '移除此序列埠',
-      no_ports: '尚無序列埠，按 + 新增',
+      no_ports: '未偵測到可用序列埠，請點擊 + 新增',
       open_elf: '開啟 ELF',
       close_elf: '關閉 ELF 檔案',
       no_elf: '未載入 ELF',

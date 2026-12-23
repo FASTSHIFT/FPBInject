@@ -193,7 +193,7 @@
           opt.value = '';
           opt.textContent = t(
             'webserial.no_ports',
-            'No port yet, click + to add one',
+            'No serial ports detected. Click + to add one.',
           );
           select.appendChild(opt);
         } else if (values.includes(keep)) {

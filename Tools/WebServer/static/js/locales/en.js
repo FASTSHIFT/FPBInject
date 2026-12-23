@@ -715,7 +715,7 @@ window.i18nResources['en'] = {
     webserial: {
       pick_port: 'Add a serial port',
       forget_port: 'Forget this port',
-      no_ports: 'No port yet, click + to add one',
+      no_ports: 'No serial ports detected. Click + to add one.',
       open_elf: 'Open ELF',
       close_elf: 'Close the ELF file',
       no_elf: 'No ELF loaded',
