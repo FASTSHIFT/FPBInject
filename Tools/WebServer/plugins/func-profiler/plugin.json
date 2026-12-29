@@ -1,0 +1,61 @@
+{
+  "name": "func-profiler",
+  "version": 1,
+  "description": "Per-function cycle and I/D cache-miss profiling via one DWT/PMU wrapper patch",
+  "params": {
+    "target": {
+      "type": "string",
+      "required": true,
+      "help": "function name or name@0xADDR"
+    },
+    "metrics": {
+      "type": "string",
+      "default": "cycles,icache-miss,dcache-miss",
+      "help": "comma-separated: cycles,icache-miss,dcache-miss,icache-access,dcache-access"
+    },
+    "calls": {
+      "type": "integer",
+      "default": 0,
+      "help": "stop after N hits (0 = collect for duration seconds)"
+    },
+    "duration": {
+      "type": "number",
+      "default": 10.0,
+      "help": "seconds to collect when calls=0"
+    },
+    "trigger": {
+      "type": "string",
+      "default": "",
+      "help": "optional nsh command run via exec to provoke hits; must NOT start with 'fl' (fl through exec hangs flexec and trips the watchdog)"
+    },
+    "report": {
+      "type": "string",
+      "default": "mem",
+      "help": "mem = zero serial output after the PFADDR announcement (host mem-reads stats); once = one PFSTAT line on the next hit after collection; each = one PFCALL line per hit (WARNING: floods the console for high-frequency targets)"
+    },
+    "calibrate": {
+      "type": "boolean",
+      "default": false,
+      "help": "measure wrapper/debugmon overhead first with a null-ORIG patch on fl_cmd_ping (requires 'cycles' in metrics)"
+    },
+    "signature": {
+      "type": "string",
+      "default": "",
+      "help": "explicit C prototype, e.g. 'int (*)(void*, int, char**)'; otherwise DWARF, then cmd_*/fl_cmd_* name conventions"
+    },
+    "elf": {
+      "type": "string",
+      "default": "",
+      "help": "ELF override for symbol/signature resolution"
+    },
+    "grace": {
+      "type": "number",
+      "default": 0.5,
+      "help": "safe_unpatch quiet period in seconds (inside counter must read 0 this long)"
+    }
+  },
+  "capabilities": ["inject", "exec", "mem-read", "mem-write", "serial-read", "serial-raw"],
+  "risk": "inject",
+  "platform": "nuttx",
+  "idempotent": true
+}
