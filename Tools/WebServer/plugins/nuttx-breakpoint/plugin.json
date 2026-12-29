@@ -1,0 +1,56 @@
+{
+  "name": "nuttx-breakpoint",
+  "version": 1,
+  "description": "Software breakpoints via hot-patch wrappers: pause the calling thread at a function, inspect from the host, then release",
+  "params": {
+    "action": {
+      "type": "string",
+      "required": true,
+      "help": "set | wait | status | resume | remove | list"
+    },
+    "target": {
+      "type": "string",
+      "default": "",
+      "help": "function name or name@0xADDR (required for set)"
+    },
+    "id": {
+      "type": "string",
+      "default": "",
+      "help": "breakpoint session id returned by set (wait/status/resume/remove)"
+    },
+    "auto_resume": {
+      "type": "number",
+      "default": 30.0,
+      "help": "seconds before the patch auto-resumes the thread (watchdog safety)"
+    },
+    "timeout": {
+      "type": "number",
+      "default": 60.0,
+      "help": "seconds to wait for a hit (action=wait)"
+    },
+    "signature": {
+      "type": "string",
+      "default": "",
+      "help": "explicit C prototype, e.g. 'int fn(void *vtbl, int argc, char **argv)'"
+    },
+    "allow_console_target": {
+      "type": "boolean",
+      "default": false,
+      "help": "allow pausing fl_cmd_* targets called by the fl console task (locks inspection)"
+    },
+    "session_dir": {
+      "type": "string",
+      "default": "",
+      "help": "session file directory (empty = ~/.fpbinject/bp-sessions)"
+    },
+    "elf": {
+      "type": "string",
+      "default": "",
+      "help": "ELF override for symbol/signature resolution"
+    }
+  },
+  "capabilities": ["inject", "exec", "mem-read", "mem-write", "serial-read"],
+  "risk": "inject",
+  "platform": "nuttx",
+  "idempotent": false
+}
