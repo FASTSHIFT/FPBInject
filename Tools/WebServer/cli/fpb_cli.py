@@ -83,6 +83,7 @@ from fpbinject.cli.arg_parser import build_parser  # noqa: E402,F401
 from fpbinject.cli.commands_file_mem import FileMemCommandsMixin  # noqa: E402
 from fpbinject.cli.commands_exec import ExecCommandsMixin  # noqa: E402
 from fpbinject.cli.commands_diag import DiagCommandsMixin  # noqa: E402
+from fpbinject.cli.commands_plugin import PluginCommandsMixin  # noqa: E402
 
 
 class DeviceState(DeviceStateBase):
@@ -114,7 +115,9 @@ class DeviceState(DeviceStateBase):
         self.connected = False
 
 
-class FPBCLI(FileMemCommandsMixin, ExecCommandsMixin, DiagCommandsMixin):
+class FPBCLI(
+    FileMemCommandsMixin, ExecCommandsMixin, DiagCommandsMixin, PluginCommandsMixin
+):
     """Lightweight CLI wrapper for FPBInject.
 
     Operates in proxy mode whenever a WebServer is reachable: device
@@ -1382,6 +1385,16 @@ def main():
         elif args.command == "server-stop":
             port = args.server_port if args.server_port else DEFAULT_PORT
             cli.server_stop(port)
+        elif args.command == "plugin":
+            action = getattr(args, "plugin_action", None)
+            if action == "list":
+                cli.plugin_list()
+            elif action == "describe":
+                cli.plugin_describe(args.name)
+            elif action == "run":
+                cli.plugin_run(args.name, args.params)
+            else:
+                cli.output_error("plugin requires an action: list, describe, run")
         # A result with "success": false was printed: report it in the exit code
         if cli.had_failure is True:
             sys.exit(1)

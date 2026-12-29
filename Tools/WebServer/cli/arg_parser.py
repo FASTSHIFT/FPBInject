@@ -529,4 +529,9 @@ Notes:
         help="Port of the CLI server to stop (default: auto-detect or 5500)",
     )
 
+    # plugin command family (list / describe / run)
+    from fpbinject.cli.commands_plugin import add_plugin_parser
+
+    add_plugin_parser(subparsers)
+
     return parser

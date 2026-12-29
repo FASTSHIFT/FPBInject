@@ -65,6 +65,7 @@ packages = [
     "fpbinject.app.utils",
     "fpbinject.cli",
     "fpbinject.core",
+    "fpbinject.plugins_runtime",
     "fpbinject.services",
     "fpbinject.utils",
 ]
@@ -85,4 +86,9 @@ fpbinject = [
     "static/js/lib/**/*.wasm",
     "static/js/lib/**/LICENSE*",
     "static/js/lib/README.md",
+    # Workflow plugins (loaded by path, shipped as package data)
+    "plugins/*/plugin.json",
+    "plugins/*/*.py",
+    "plugins/*/templates/*",
+    "plugins/*/README.md",
 ]
