@@ -57,6 +57,9 @@ server 代理模式。关键实测与踩坑：
 | 10 | 包装补丁每次调 ORIG 后自己 `fpb_enable_patch(...,1)` 重新开槽——主机单发 `fl enable 0` 会被补丁立刻覆盖回去，高频目标永远停不下来 | 安全卸载用补丁内 **stop 标志**门控（§5.6），不能只靠 fl enable |
 | 11 | null-ORIG 校准包装替换了 `fl_cmd_ping` 的响应体，ping 不再打印 `[FLOK]/[FLEND]` | 校准触发用 `fl_oneshot(expect_reply=False)`，以 `[FLEXIT]` 退出标记为准（§6.3） |
 | 12 | 一次性 trigger 诱发的首次命中可能早于 wait 开始；公告已在环形缓冲里 | trigger 在等公告**之前**执行；断点公告带 slot 号并先搜 backlog（§6.2） |
+| 13 | DWT PCSR 采样值恒定（DWT_CTRL.NOTRCPKT=1）；ITM/ETM DEVARCH=0 | PC 直方图/SWO trace 不可用；dwt-sampler 只做计数器采样（§6.4） |
+| 14 | 主机 mem-write 使能新 MPU 区即 fault/重启（无 DSB/ISB+中断屏蔽，许可型 RW 亦然） | MPU 更新必须经注入式编程器在受控上下文完成（§6.5） |
+| 15 | 守护 NULL 页（addr 0）fault 本器件；no-access 覆盖向量表挡中断取指 | mpu-guard 拒绝危险地址，force 才放行；只选空闲 MPU 区（§6.5） |
 
 ## 3. 总体架构
 
@@ -424,6 +427,39 @@ flowchart LR
 
 min/max 直接暴露调用抖动（UART 等待/抢占），是剖析器应给的数据。
 
+### 6.4 dwt-sampler（DWT 剖析计数器窗口采样）
+
+系统级开销分解：使能 DWT 的 8 位事件计数器（CPI/EXC/SLEEP/LSU/FOLD），在窗口内
+周期排空累加，并用 32 位 CYCCNT 给出精确的窗口周期数。
+
+- **实测可用**：使能 DWT_CTRL 对应 EVTENA 位后计数器确实运行；CPI/EXC/SLEEP/LSU/FOLD
+  分别量化中断占用、异常进出开销、睡眠、LSU 停顿、折叠指令。
+- **8 位约束**：计数器 8 位，高速事件在主机两次读取间绕回；差值按 mod 256 累加，
+  大差值（>0xF0）记 `wrap_suspect`，总数为下界。缩短 `poll_interval` 减少丢失。
+- **PCSR 不可用**：本器件 DWT_CTRL.NOTRCPKT=1，PC 采样值恒定 → **不做 PC 直方图**，
+  本插件是计数器采样器。热点定位仍用 func-profiler 逐函数精测。
+- 退出恢复 DWT_CTRL 原值；`window_cycles` 来自 CYCCNT，绕回安全。
+
+### 6.5 mpu-guard（注入式 MPU 守护区）
+
+临时装一个 MPU 守护区（no-access/read-only），把静默内存写坏变成显式 MemManage
+fault，配合故障解码定位。
+
+- **必须经注入式编程器**（实测硬约束）：主机 mem-write 改 MPU_RNR/RBAR/RASR 无
+  DSB/ISB、无中断屏蔽，**使能新区即 fault/重启**（许可型 RW 也一样）。因此真正的
+  寄存器更新放在注入到 `fl_cmd_ping` 的编程器包装里：`mrs PRIMASK → cpsid i →
+  写 RNR/RBAR/RASR → dsb → isb → msr PRIMASK`。主机经 mailbox（mem-write）传
+  op/region/rbar/rasr，`fl_oneshot("ping")` 触发，读 `done` 确认。
+- **占用盘点**（用户强调）：MPU 被固件 actively 使用（实测 0–5 占用、6–15 空闲）。
+  install 扫描每区 RASR.ENABLE，**只选空闲区**，绝不覆盖在用区；RNR 存/恢复。
+- **危险地址防护**（实测）：守护 NULL 页（addr 0）会 fault 本器件；no-access 守护
+  覆盖向量表（VTOR）会挡中断取指 → 均拒绝，`force=true` 才放行。
+- **会话模型**：编程器在会话期内保持注入；remove 经 mailbox 置 RASR=0 禁用区，
+  再 stop+inside 排水卸载编程器。守护命中会 fault（可能 panic 重启），会话可能消失，
+  需配合 fault-decoder 事后解码。
+- 真机验收：read-write 守护 @VTOR RAM 安装→status→remove 全链路，设备存活、区恢复、
+  编程器卸载、slots 归零。
+
 ## 7. AI 使用设计
 
 AI 的典型调用序列（全部无交互、单一 JSON、确定性错误码）：
@@ -474,16 +510,22 @@ fpbinject plugin run nuttx-breakpoint --action remove --id bp-1
 | M1 | 框架（发现/manifest/ctx/结果契约/CLI 子命令）+ `nuttx-debugmon-unlock` | mock 单测 + 真机解锁/恢复/幂等通过 |
 | M2 | `func-profiler`（cycles + icache/dcache，校准与恢复） | 真机对已知函数出数，与手工包装结果一致 |
 | M3 | `nuttx-breakpoint`（会话模型 + 安全不变量） | 真机全链路 + 自动放行 + 暂停中 remove 被拒 |
-| M4（后续，另立项） | server raw-session 排他 API；Web UI 面板；更多插件（reboot-recover、lvctl-sync、transfer-verify）与 PMU 事件扩展 | — |
+| M4 | `dwt-sampler`（DWT 计数器窗口采样）+ `mpu-guard`（注入式 MPU 守护） | 真机采样出数 / 守护区安装-移除全链路且设备存活 |
+| M5（后续，另立项） | server raw-session 排他 API；Web UI 面板；`fault-decoder`、`data-watch`（需固件 fl 命令）、reboot-recover、lvctl-sync、transfer-verify；PMU/MVE 事件扩展 | — |
 
 ## 附录 A：寄存器速查（架构公开信息）
 
 | 块 | 基址 | 关键偏移 |
 |---|---|---|
 | DWT | 0xE0001000 | CTRL bit0=CYCCNTENA；CYCCNT +0x04（32 位） |
+| DWT 剖析计数器 | 0xE0001008..0x18 | CPICNT/EXCCNT/SLEEPCNT/LSUCNT/FOLDCNT（**8 位**）；CTRL bit17-21 使能；PCSR +0x1C（本器件不可用） |
+| DWT 比较器 | 0xE0001020+16n | COMP/MASK/FUNCTION（8 个，实测全空闲）；data-watch 需经固件 up_debugpoint_add 注册 |
 | PMU（Armv8.1-M） | 0xE0003000 | EVCNTR +0x000+4n（**16 位**）；CCNTR +0x07C（32 位）；EVTYPER +0x400+4n；CNTENSET +0xC00 / CNTENCLR +0xC20；OVSCLR +0xC80；TYPE +0xE00；CTRL +0xE04（bit0 EN，bit1 事件计数复位，bit2 周期计数复位） |
 | FPB | 0xE0002000 | 见 `fpb_regs.h` |
 | DAUTHCTRL | 0xE000EE04 | 安全侧写 1 解锁调试访问（平台相关） |
+| MPU | 0xE000ED90 | TYPE +0x00（DREGION[15:8]）；CTRL +0x04；RNR +0x08；RBAR +0x0C；RASR +0x10（EN bit0，SIZE[5:1]，AP[26:24]，XN bit28）；更新需 DSB/ISB+中断屏蔽 |
+| SCB 故障 | 0xE000ED28 | CFSR +0x00；HFSR +0x04；MMFAR +0x0C；BFAR +0x10；VTOR 0xE000ED08（向量表基址，守护需避开） |
+| 不可用 | — | ITM/ETM（DEVARCH=0，无 SWO/指令 trace）；SAU（TYPE=0）；DAUTHSTATUS 非安全侧读 0 |
 
 CMSIS 定义参考：`core_cm55.h` 的 `PMU_Type` / `pmu_armv8.h` 事件表（芯片厂商 SDK 内）。
 

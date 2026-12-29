@@ -1,0 +1,56 @@
+{
+  "name": "mpu-guard",
+  "version": 1,
+  "description": "Install a temporary MPU guard region (NULL/overflow/protect) on a FREE region, never overwriting in-use regions; decode faults and restore on removal",
+  "params": {
+    "action": {
+      "type": "string",
+      "required": true,
+      "help": "inventory | install | status | remove | list"
+    },
+    "addr": {
+      "type": "string",
+      "default": "",
+      "help": "install: guard base address (hex), must be aligned to size"
+    },
+    "size": {
+      "type": "integer",
+      "default": 0,
+      "help": "install: region size in bytes (power of two, >= 32)"
+    },
+    "access": {
+      "type": "string",
+      "default": "no-access",
+      "help": "no-access | read-only | read-write"
+    },
+    "xn": {
+      "type": "boolean",
+      "default": true,
+      "help": "execute-never"
+    },
+    "region": {
+      "type": "integer",
+      "default": -1,
+      "help": "explicit region index (-1 = auto-pick a free one)"
+    },
+    "force": {
+      "type": "boolean",
+      "default": false,
+      "help": "override hazard guards (NULL page / vector table); device may fault"
+    },
+    "id": {
+      "type": "string",
+      "default": "",
+      "help": "session id for status/remove"
+    },
+    "session_dir": {
+      "type": "string",
+      "default": "",
+      "help": "session store (default ~/.fpbinject/mpu-sessions)"
+    }
+  },
+  "capabilities": ["inject", "exec", "mem-read", "mem-write", "serial-read", "serial-raw"],
+  "risk": "inject",
+  "platform": "any",
+  "idempotent": false
+}
