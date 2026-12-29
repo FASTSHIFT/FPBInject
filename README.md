@@ -100,6 +100,31 @@ Every patch can be removed at any time, instantly restoring the original Flash b
 fpbinject --port /dev/ttyACM0 unpatch --comp 0   # or --all
 ```
 
+## Workflow Plugins
+
+Multi-step device procedures are packaged as **plugins** so you (or an AI agent)
+can run a whole workflow with one command instead of stitching primitives together.
+Discover them and read their parameter schemas from the CLI:
+
+```bash
+fpbinject plugin list                       # available plugins (JSON)
+fpbinject plugin describe func-profiler     # parameter schema for one plugin
+fpbinject plugin run <name> --key value ... # run it (single JSON result)
+```
+
+| Plugin | What it does |
+|---|---|
+| `nuttx-debugmon-unlock` | Unlock DebugMonitor after a reset (idempotent, self-recovering). Run this when `inject` reports `DebugMonitor init failed`. |
+| `nuttx-breakpoint` | Software breakpoint via hot patch: `set` / `wait` / `resume` / `remove`; inspect the paused thread with `mem-read`/`exec`. |
+| `func-profiler` | Per-function cycle count + I/D-cache miss profiling (DWT/PMU), with `mem`/`once`/`each` report modes. |
+| `dwt-sampler` | Windowed DWT profiling-counter sampling (CPI/exception/sleep/LSU/fold) plus an accurate cycle window. |
+| `mpu-guard` | Install a temporary MPU guard region on a free region to catch illegal accesses; never overwrites in-use regions. |
+
+High-risk plugins (`inject` / `raw-serial`) require `--yes`. Results are a single
+JSON object on stdout (`success`, `steps`, `result`, `error_code`); progress goes to
+stderr. See [Docs/CLI.md](Docs/CLI.md) and the
+[plugin design](Tools/WebServer/docs/plugin-system-design.md).
+
 ## Remote Control & Auto-Discovery
 
 The workbench advertises itself over mDNS, so the CLI and SDK can find it on the LAN without knowing its IP:

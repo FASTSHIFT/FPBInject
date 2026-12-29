@@ -95,7 +95,27 @@ class PluginCommandsMixin:
 def add_plugin_parser(subparsers) -> None:
     from fpbinject.cli.connection_plan import CommandPolicy
 
-    plugin_parser = subparsers.add_parser("plugin", help="Run workflow plugins")
+    plugin_parser = subparsers.add_parser(
+        "plugin",
+        help="Run workflow plugins (unlock, breakpoint, profiling, MPU guard)",
+        description=(
+            "Workflow plugins codify multi-step device procedures. Discover them "
+            "with 'plugin list', read a plugin's parameter schema with 'plugin "
+            "describe <name>', then 'plugin run <name> --key value ...'. "
+            "High-risk plugins (inject / raw-serial) require --yes."
+        ),
+        epilog=(
+            "Common plugins:\n"
+            "  nuttx-debugmon-unlock  unlock DebugMonitor after a reset (idempotent)\n"
+            "  nuttx-breakpoint       software breakpoint: set/wait/resume/remove\n"
+            "  func-profiler          per-function cycle + cache-miss profiling\n"
+            "  dwt-sampler            DWT profiling-counter window sampling\n"
+            "  mpu-guard              temporary MPU guard region (free region only)\n"
+            "\n"
+            "Example: fpbinject plugin run nuttx-debugmon-unlock --yes"
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
     plugin_sub = plugin_parser.add_subparsers(dest="plugin_action")
     pl = plugin_sub.add_parser("list", help="List available plugins (JSON)")
     pl.set_defaults(command_policy=CommandPolicy.OFFLINE)

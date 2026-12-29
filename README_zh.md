@@ -100,6 +100,29 @@ fpbinject --port /dev/ttyACM0 mem-write 0x20000000 DEADBEEF
 fpbinject --port /dev/ttyACM0 unpatch --comp 0   # 或 --all 移除全部
 ```
 
+## 工作流插件
+
+多步设备流程被封装成**插件**，让你（或 AI 代理）用一条命令跑完整个流程，而不必手工
+拼接原子命令。从 CLI 发现插件并查看其参数 schema：
+
+```bash
+fpbinject plugin list                       # 可用插件（JSON）
+fpbinject plugin describe func-profiler     # 某个插件的参数 schema
+fpbinject plugin run <name> --key value ... # 运行（单一 JSON 结果）
+```
+
+| 插件 | 作用 |
+|---|---|
+| `nuttx-debugmon-unlock` | 重启后解锁 DebugMonitor（幂等、自恢复）。当 `inject` 报 `DebugMonitor init failed` 时运行它。 |
+| `nuttx-breakpoint` | 热补丁软件断点：`set`/`wait`/`resume`/`remove`；暂停期间用 `mem-read`/`exec` 查现场。 |
+| `func-profiler` | 函数级 cycle + I/D cache miss 剖析（DWT/PMU），支持 `mem`/`once`/`each` 输出模式。 |
+| `dwt-sampler` | DWT 剖析计数器窗口采样（CPI/异常/睡眠/LSU/折叠）+ 精确周期窗口。 |
+| `mpu-guard` | 在空闲 MPU 区装临时守护区抓非法访问；绝不覆盖在用区。 |
+
+高风险插件（`inject`/`raw-serial`）需 `--yes`。结果为 stdout 上的单个 JSON
+（`success`/`steps`/`result`/`error_code`），进度走 stderr。详见
+[Docs/CLI.md](Docs/CLI.md) 与[插件设计](Tools/WebServer/docs/plugin-system-design.md)。
+
 ## 远程控制与自动发现
 
 工作台通过 mDNS 广播自己，CLI 和 SDK 无需知道 IP 就能在局域网内找到它：

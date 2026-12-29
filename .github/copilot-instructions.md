@@ -9,6 +9,31 @@ FPBInject 是一个 ARM Cortex-M 运行时代码注入工具，利用 FPB（Flas
 
 ---
 
+## 工作流插件（AI 优先使用）
+
+多步设备流程已封装为**插件**。需要解锁、断点、剖析、MPU 守护时，**优先用插件**，
+不要手工拼接原子命令或抄旧脚本：
+
+```bash
+fpbinject plugin list                       # 发现可用插件（JSON）
+fpbinject plugin describe <name>            # 读取参数 schema（JSON）
+fpbinject plugin run <name> --key value ... # 运行，stdout 单一 JSON 结果
+```
+
+| 插件 | 何时用 |
+|---|---|
+| `nuttx-debugmon-unlock` | `inject` 报 `DebugMonitor init failed`（常见于重启后）→ `plugin run nuttx-debugmon-unlock --yes` 再重试 inject |
+| `nuttx-breakpoint` | 让线程暂停在指定函数查现场：`--action set/wait/resume/remove` |
+| `func-profiler` | 测函数 cycle + I/D cache miss：`--target <fn> --calls N`，`--report mem/once/each` |
+| `dwt-sampler` | 系统级开销分解（CPI/异常/睡眠/LSU）：`--duration T` |
+| `mpu-guard` | 抓非法内存访问：`--action inventory/install/remove`，只选空闲 MPU 区 |
+
+约定：高风险插件需 `--yes`；结果含 `success/steps/result/error_code`，按 `error_code`
+程序化分支（如 `ambiguous_symbol` → 用 `candidates` 里的 `name@0xADDR` 重试）。
+详见 `Tools/WebServer/docs/plugin-system-design.md` 与 `Docs/CLI.md`。
+
+---
+
 ## CI 流程 (.github/workflows/ci.yml)
 
 CI 包含两个并行 Job：`lower-machine` 和 `upper-machine`。

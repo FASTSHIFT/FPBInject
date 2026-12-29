@@ -512,7 +512,37 @@ The function name must match the target function you want to replace in the firm
 
 FPB v2 devices auto-switch to `debugmon` mode regardless of the requested mode.
 
-On ARMv8-M parts with TrustZone, `debugmon` needs the Non-secure side to own the DebugMonitor. If `inject` fails with `DebugMonitor init failed`, see [DebugMonitor unavailable on TrustZone targets](Architecture.md#debugmonitor-unavailable-on-trustzone-targets).
+On ARMv8-M parts with TrustZone, `debugmon` needs the Non-secure side to own the DebugMonitor. If `inject` fails with `DebugMonitor init failed`, unlock it with the plugin:
+
+```bash
+fpbinject plugin run nuttx-debugmon-unlock --yes
+```
+
+The result also carries a `hint` pointing to this command. Background:
+[DebugMonitor unavailable on TrustZone targets](Architecture.md#debugmonitor-unavailable-on-trustzone-targets).
+
+### Workflow Plugins
+
+Multi-step device procedures are packaged as plugins. Discover and run them:
+
+```bash
+fpbinject plugin list                       # available plugins (JSON)
+fpbinject plugin describe <name>            # parameter schema (JSON)
+fpbinject plugin run <name> --key value ... # run; single JSON result on stdout
+```
+
+| Plugin | Purpose |
+|--------|---------|
+| `nuttx-debugmon-unlock` | Unlock DebugMonitor after a reset (idempotent, self-recovering). |
+| `nuttx-breakpoint` | Software breakpoint: `--action set/wait/status/resume/remove/list`. |
+| `func-profiler` | Per-function cycle + I/D-cache miss profiling (`--report mem/once/each`). |
+| `dwt-sampler` | Windowed DWT profiling-counter sampling + cycle window. |
+| `mpu-guard` | Temporary MPU guard on a free region (`--action inventory/install/status/remove/list`). |
+
+High-risk plugins (`inject` / `raw-serial`) require `--yes`. The result envelope is
+`{plugin, success, elapsed_ms, steps, result, error_code, error}`; progress is
+JSON-lines on stderr. `error_code` is a stable enum for programmatic branching.
+See the [plugin design](../Tools/WebServer/docs/plugin-system-design.md).
 
 ## Output Format
 
@@ -534,6 +564,12 @@ Verbose logging goes to stderr (`-v` flag).
 5. Patch functions MUST include `/* FPB_INJECT */` marker comment.
 6. For remote devices, set the `FPB_TOKEN` env var and use `-s <handle|URL>`.
 7. Paths in `inject` via proxy refer to the **server's** filesystem.
+8. **Prefer plugins for multi-step workflows.** Run `fpbinject plugin list` and
+   `plugin describe <name>` to discover capabilities and their exact parameters.
+9. `inject` reporting `DebugMonitor init failed` → run
+   `fpbinject plugin run nuttx-debugmon-unlock --yes`, then retry the inject.
+10. Plugin results are a single JSON object; branch on `success` / `error_code`
+    (e.g. `ambiguous_symbol` → retry with `name@0xADDR` from `candidates`).
 
 ## Related Documentation
 

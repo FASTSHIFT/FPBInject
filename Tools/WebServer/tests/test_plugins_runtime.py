@@ -547,6 +547,32 @@ class TestPluginMixin(unittest.TestCase):
         self.assertFalse(c.out[0]["success"])
 
 
+class TestUnlockHint(unittest.TestCase):
+    def test_hint_on_debugmon_error_flat(self):
+        from fpbinject.cli.fpb_cli import FPBCLI
+
+        d = FPBCLI._add_unlock_hint(
+            {"success": False, "error": "Patch failed: DebugMonitor init failed"}
+        )
+        self.assertIn("nuttx-debugmon-unlock", d["hint"])
+
+    def test_hint_on_debugmon_error_nested(self):
+        from fpbinject.cli.fpb_cli import FPBCLI
+
+        d = FPBCLI._add_unlock_hint(
+            {"success": False, "result": {"error": "DebugMonitor init failed"}}
+        )
+        self.assertIn("nuttx-debugmon-unlock", d["hint"])
+
+    def test_no_hint_on_success_or_other_error(self):
+        from fpbinject.cli.fpb_cli import FPBCLI
+
+        self.assertNotIn("hint", FPBCLI._add_unlock_hint({"success": True}))
+        self.assertNotIn(
+            "hint", FPBCLI._add_unlock_hint({"success": False, "error": "No device"})
+        )
+
+
 class TestCliHelpers(unittest.TestCase):
     def test_parse_raw_params(self):
         p = _parse_raw_params(

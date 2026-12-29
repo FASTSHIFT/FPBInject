@@ -638,6 +638,17 @@ two Ctrl-C) can be stored as a Quick Command macro. The step text accepts
 `\xHH` escapes, so a Ctrl-C step is written as `\x03` with "Append newline"
 turned off.
 
+**Automated.** The whole sequence (enter the secure console, wait for its
+prompt, write the register, leave with two Ctrl-C, verify the exec channel,
+and confirm with a side-effect-free probe injection) is packaged as a plugin:
+
+```bash
+fpbinject plugin run nuttx-debugmon-unlock --yes
+```
+
+It is idempotent and self-recovering, and `inject` adds a `hint` pointing to it
+when it fails with `DebugMonitor init failed`.
+
 ## References
 
 - [ARM Cortex-M3 TRM](https://developer.arm.com/documentation/ddi0337)

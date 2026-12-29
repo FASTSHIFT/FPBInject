@@ -387,6 +387,22 @@ class FPBCLI(
             error_data["exception"] = str(error)
         self.output_json(error_data)
 
+    @staticmethod
+    def _add_unlock_hint(data):
+        """Point a DebugMonitor failure at the unlock plugin (AI discoverability)."""
+        if not isinstance(data, dict):
+            return data
+        err = data.get("error") or ""
+        res = data.get("result")
+        if isinstance(res, dict):
+            err = err or res.get("error") or ""
+        if "DebugMonitor" in err and "hint" not in data:
+            data["hint"] = (
+                "DebugMonitor is locked (commonly after a reset). Unlock it with: "
+                "fpbinject plugin run nuttx-debugmon-unlock --yes"
+            )
+        return data
+
     # Hint appended to serial-loss-flavored failures, pointing at `doctor`.
     _SERIAL_LOSS_HINT = (
         "serial loss/timeout? run `fpbinject doctor` for copy-paste tuning "
@@ -666,7 +682,7 @@ class FPBCLI(
                     patch_mode=patch_mode,
                     comp=comp,
                 )
-                self.output_json(result)
+                self.output_json(self._add_unlock_hint(result))
                 return
 
             # Offline: no device — compile-only validation
@@ -732,11 +748,13 @@ class FPBCLI(
                 )
 
             self.output_json(
-                {
-                    "success": success,
-                    "result": result,
-                    "verify_status": None,
-                }
+                self._add_unlock_hint(
+                    {
+                        "success": success,
+                        "result": result,
+                        "verify_status": None,
+                    }
+                )
             )
 
         except Exception as e:

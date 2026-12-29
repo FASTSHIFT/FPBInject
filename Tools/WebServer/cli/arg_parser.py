@@ -33,11 +33,16 @@ Examples:
   # Remote server (needs --token or FPB_TOKEN):
   {prog} -s http://192.168.1.20:5500 --token TOKEN info
 
+  # Workflow plugins (unlock DebugMonitor, software breakpoints, profiling):
+  {prog} plugin list
+  {prog} plugin run nuttx-debugmon-unlock --yes
+
 Notes:
   Output is JSON on stdout; pipe to jq for filtering.
   Run '{prog} <command> --help' for command-specific options.
   Multi-step automation: use the Python SDK
   (from fpbinject import Client; help(Client)).
+  Multi-step device workflows are packaged as plugins: '{prog} plugin list'.
 """
     description = (
         "FPBInject CLI - Lightweight interface for binary patching.\n"
@@ -50,6 +55,8 @@ Notes:
         "  3. Serial transfers/reads are slow & windowed: progress on stderr,\n"
         "     small tail by default - a long-but-progressing op is NOT a hang.\n"
         "  4. Stuck on serial loss? run `%(prog)s doctor`.\n"
+        "  5. Multi-step workflows (unlock DebugMonitor, breakpoints, profiling)\n"
+        "     are plugins: `%(prog)s plugin list` / `plugin describe <name>`.\n"
     ) % {"prog": prog}
     parser = argparse.ArgumentParser(
         prog=prog,
