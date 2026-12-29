@@ -51,6 +51,7 @@
   },
   "capabilities": ["inject", "exec", "mem-read", "mem-write", "serial-read", "serial-raw"],
   "risk": "inject",
+  "readonly_actions": ["inventory", "list", "status"],
   "platform": "any",
   "idempotent": false
 }

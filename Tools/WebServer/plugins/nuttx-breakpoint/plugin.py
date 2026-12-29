@@ -32,6 +32,33 @@ POLL_INTERVAL = 0.2
 REMOVE_ANNOUNCE_TIMEOUT = 3.0
 BACKLOG_BYTES = 16384
 
+# Substrings of symbols the fl/console task is likely to call. Pausing any of
+# them can lock the inspection channel (device-verified: console output path).
+# Overridable with allow_console_target; extend with the deny_targets param.
+CONSOLE_DENY = (
+    "fl_cmd_",
+    "fl_println",
+    "fl_response",
+    "fl_output",
+    "fl_echo",
+    "nuttx_output",
+    "printf",
+    "vprintf",
+    "puts",
+    "putchar",
+    "up_putc",
+    "up_lowputc",
+    "uart_write",
+    "serial_write",
+    "console_write",
+    "nxsem_",
+    "sem_wait",
+    "sem_post",
+    "malloc",
+    "free",
+    "realloc",
+)
+
 
 def _bpaddr_re(slot):
     """Announcement pattern bound to one slot (session attribution)."""
@@ -206,6 +233,39 @@ def _session_dir(p):
     )
 
 
+def _ensure_dir(p, ctx):
+    """Resolve the session dir, falling back to a temp dir if not writable.
+
+    Called before any injection so a read-only HOME fails (or falls back)
+    before the device is touched, not after.
+    """
+    d = _session_dir(p)
+    try:
+        os.makedirs(d, exist_ok=True)
+        probe = os.path.join(d, ".wprobe")
+        with open(probe, "w") as f:
+            f.write("x")
+        os.unlink(probe)
+        return d
+    except OSError:
+        fb = tempfile.mkdtemp(prefix="fpb-bp-sessions-")
+        ctx.step(
+            "session_dir_fallback",
+            requested=d,
+            fallback=fb,
+            warning="session dir not writable; using a temp dir (sessions are lost on exit)",
+        )
+        return fb
+
+
+def _device_boot(ctx):
+    try:
+        info = ctx.info()
+    except Exception:
+        return None
+    return info.get("device_build_time") or info.get("info", {}).get("build_time")
+
+
 def _save(d, sess):
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, sess["id"] + ".json")
@@ -278,22 +338,28 @@ def _set(ctx, p, d):
     auto_resume = float(p.get("auto_resume") or 0.0)
     if auto_resume <= 0:
         raise PluginError("bad_params", "auto_resume must be > 0 seconds")
+    d = _ensure_dir(p, ctx)  # before injection: fail/fallback before touching device
 
     sym = ctx.resolve_symbol(target)
     name, addr = sym["name"], sym["addr"]
-    if name.startswith("fl_cmd_"):
+    deny = list(CONSOLE_DENY)
+    deny += [t.strip() for t in (p.get("deny_targets") or "").split(",") if t.strip()]
+    hit = next((t for t in deny if t in name), None)
+    if hit:
         if not p.get("allow_console_target"):
             raise PluginError(
                 "bad_params",
-                "Target is called by the fl console task itself; pausing it "
-                "locks the inspection channel. Pass allow_console_target=true "
-                "to override.",
+                "Target %r matches console-reachable pattern %r; pausing it may "
+                "lock the inspection channel (the fl/console task calls it). "
+                "Pass allow_console_target=true to override." % (name, hit),
                 target=name,
+                pattern=hit,
             )
         ctx.step(
             "console_target_warning",
             target=name,
-            warning="pausing the console task blocks exec/fl inspection",
+            pattern=hit,
+            warning="pausing a console-reachable function may block exec/fl inspection",
         )
 
     ret, decls, args = _resolve_signature(ctx, p, name)
@@ -328,6 +394,7 @@ def _set(ctx, p, d):
         # Flag addresses are announced by the patch on the first hit only.
         "addrs": {},
         "auto_resume": auto_resume,
+        "device_build_time": _device_boot(ctx),
     }
     _save(d, sess)
     ctx.step("armed", id=sid, slot=sess["slot"], target=name)
@@ -422,18 +489,26 @@ def _remove(ctx, p, d):
                 raise
             ctx.step("no_hit_before_remove", id=sess["id"])
     inside = None
+    release = None
+    diag = None
     if sess["addrs"]:
         a = sess["addrs"]
-        # Hard invariant: force-release any paused thread BEFORE unpatching.
-        ctx.wr32(a["resume"], 1)
+        # Gate new hits FIRST (stop=1), then release the paused thread through
+        # the drain's release_addr. Writing resume before stop lets a hot-path
+        # target re-pause and clear resume again (device-verified race).
+        ctx.wr32(a["stop"], 1)
         sess["state"] = "resumed"
         _save(d, sess)
         inside = a["inside"]
+        release = a["resume"]
+        diag = {"paused": a["paused"], "resume": a["resume"], "stop": a["stop"]}
     # unsafe_state keeps the session file so the caller can retry removal.
     ctx.safe_unpatch(
         sess["slot"],
         inside_addr=inside,
         stop_addr=sess["addrs"].get("stop") if sess["addrs"] else None,
+        release_addr=release,
+        diag_addrs=diag,
         grace=0.5,
         timeout=15.0,
     )
@@ -445,8 +520,24 @@ def _remove(ctx, p, d):
     return {"id": sess["id"], "removed": True}
 
 
-def _list(d):
+def _list(ctx, d):
     out = []
+    info = None
+    try:
+        info = ctx.info()
+    except Exception:
+        info = None
+    cur_boot = None
+    occupied = set()
+    if info is not None:
+        cur_boot = info.get("device_build_time") or info.get("info", {}).get(
+            "build_time"
+        )
+        occupied = {
+            s.get("id")
+            for s in info.get("info", {}).get("slots", [])
+            if s.get("occupied")
+        }
     if os.path.isdir(d):
         for fn in sorted(os.listdir(d)):
             if not fn.endswith(".json"):
@@ -456,9 +547,14 @@ def _list(d):
                     s = json.load(f)
             except (OSError, ValueError):
                 continue
-            out.append(
-                {k: s.get(k) for k in ("id", "target", "state", "slot", "created_at")}
-            )
+            rec = {k: s.get(k) for k in ("id", "target", "state", "slot", "created_at")}
+            if info is None:
+                rec["stale"] = None  # device unreachable: cannot verify
+            else:
+                boot = s.get("device_build_time")
+                rebooted = bool(boot and cur_boot and boot != cur_boot)
+                rec["stale"] = rebooted or (s.get("slot") not in occupied)
+            out.append(rec)
     return {"sessions": out, "count": len(out)}
 
 
@@ -479,4 +575,4 @@ def run(ctx, p):
         return _resume(ctx, p, d)
     if action == "remove":
         return _remove(ctx, p, d)
-    return _list(d)
+    return _list(ctx, d)

@@ -88,16 +88,16 @@ flowchart LR
 ```
 plugins/
   nuttx-debugmon-unlock/
-    plugin.yaml        # 元数据 + 参数 schema + 能力/风险声明
+    plugin.json        # 元数据 + 参数 schema + 能力/风险声明
     plugin.py          # 入口 run(ctx, params) -> dict
     tests/             # mock 设备单测
   nuttx-breakpoint/
-    plugin.yaml
+    plugin.json
     plugin.py
     templates/wrap_pause.c.in
     tests/
   func-profiler/
-    plugin.yaml
+    plugin.json
     plugin.py
     counters.py        # 计数器源抽象（DWT / PMU）
     templates/wrap_prof.c.in
@@ -536,3 +536,149 @@ CMSIS 定义参考：`core_cm55.h` 的 `PMU_Type` / `pmu_armv8.h` 事件表（�
 2. `exec "fl -c ping"` 挂死 flexec 触发看门狗复位（坑 #6）。→ 成为 §5.4 触发纪律。
 3. 恢复 server worker 时误连到其他串口节点，立即切回；多设备环境下插件必须显式
    绑定 server/串口，禁止自动发现兜底。→ 能力预检包含 server 身份确认。
+
+## 附录 C：真机使用反馈（插件系统实测，脱敏）
+
+测试对象：fpbinject 1.6.14a1 内置的 5 个插件（`nuttx-debugmon-unlock`、`nuttx-breakpoint`、
+`func-profiler`、`dwt-sampler`、`mpu-guard`），目标为 NuttX / Armv8-M（FPB v2，8 槽位），
+921600 baud，server 代理模式。以下只记录通用行为与可复现问题，不含具体产品与主机环境信息。
+
+### C.1 覆盖与结论
+
+| 插件 | 实测覆盖 | 结果 |
+|---|---|---|
+| 框架 | `plugin list` / `describe` / `run`、参数校验、`--yes` 门控、`--quiet`、退出码 | 通过；未知插件 `unknown_plugin`、未知参数 `bad_params` 均列出 `result.known`；高风险插件缺 `--yes` 返回 `confirmation_required` 且不碰设备（`elapsed_ms=0`）；`--quiet` 时 stdout 为单个 JSON，进度 JSON lines 在 stderr |
+| `nuttx-debugmon-unlock` | 冷启动解锁、重复执行幂等、`--probe false`、重启后重跑 | 冷启动 `reg 0x0 -> 0x1`、`probe_verified=true`（约 9.5 s）；幂等返回 `already_unlocked=true`（约 5.3 s）；`--probe false` 约 3.7 s。**重启后有一次 `no_prompt` 失败**（见 C.2.5） |
+| `dwt-sampler` | `duration` 1/2/3 s、全部与子集 `metrics`、`trigger`、`poll_interval` 0.02/0.05/0.1 | 通过；`window_cycles`、各计数、`wrap_suspect` 与 `notes` 正常 |
+| `func-profiler` | 显式签名 + `calibrate=true` + `trigger`；高频目标 `cycles`；`calls=N`；`report=mem/once/each` | 基本通过；出数稳定、结束自动卸载正常。**自动签名不可用**、**多指标公告解析偶发 `KeyError`**（见 C.2.3、C.2.4） |
+| `nuttx-breakpoint` | `set` / `wait` / `status` / `resume` / `remove` / `list`；`auto_resume`；`fl_cmd_*` 护栏；高频目标暂停 | 基本通过；`auto_resume` 生效、暂停期间主机 `exec` 正常。**控制台调用函数未护栏**、**高频目标 remove 竞态**、**陈旧会话**（见 C.2.1、C.2.2、C.2.6） |
+| `mpu-guard` | `inventory` / `install` / `status` / `list` / `remove`；危险地址与参数护栏 | 全部通过；安装到空闲区（6 号）、`status` 读回 RASR 与故障标志、移除后区恢复空闲、槽位恢复；NULL 页 / 向量表 no-access / 未对齐 / 非 2 次幂 / 已占用区五类护栏均返回正确错误码 |
+
+通用体验良好的点：
+
+- 所有子动作都是单命令 + 单一 JSON 结果，步骤事件在 stderr，适合脚本/AI 消费；错误码稳定。
+- 失败路径基本都能自动清理（`func-profiler` 公告解析异常时仍完成了 unpatch；`mpu-guard` 校验失败不注入）。
+- `nuttx-breakpoint` 的 `auto_resume` 确实生效：设 `auto_resume=3`，不手动 `resume` 时 `hits` 在约 3 s 后自动增加（1→2→4），目标线程不会永久挂住。
+- `mpu-guard` 只选空闲区、拒绝覆盖在用区，移除后原区恢复，符合设计。
+
+### C.2 问题与建议（按影响排序）
+
+#### C.2.1 断点控制台目标护栏只按 `fl_cmd_*` 名字判断，会漏掉其他被控制台任务调用的函数
+
+- 现象：对控制台输出函数（串口输出路径上的函数）下断点后，`fl` 任务打印命令回复时命中并暂停，
+  检查通道随之不可用，后续 `wait/status/resume/remove` 全部报 `no_device`，设备失联（只能重启）。
+- 原因：护栏只检查目标名是否以 `fl_cmd_` 开头；控制台任务实际会调用更多通用函数（如字符输出、
+  `printf` 路径、锁/内存分配等），这些名字不在护栏内。
+- 建议：
+  - 扩展护栏判定：对"任何可能被控制台/fl 任务调用的通用函数"给出强警告或默认拒绝；
+    至少把控制台输出/锁/内存分配类常见符号纳入黑名单，或允许用户配置 `deny_targets`。
+  - 在 `set` 阶段就做一次"命中自检"风险提示（例如检查 `paused` 标志能否被主机读回）。
+  - 文档中明确：对控制台任务可达的函数下断点属于高风险操作。
+
+#### C.2.2 高频目标 `resume` 后立即 `remove` 存在竞态，可能永久卡在 `unsafe_state`
+
+- 复现：对约 160 次/秒的 UI 刷新函数 `set` → `wait`（命中暂停）→ `resume` → `remove`。
+  高频函数在 `resume` 后立刻再次命中；此时 `_remove` 先写 `resume=1`，随后 `safe_unpatch`
+  才写 `stop=1`，中间窗口让线程重新进入暂停循环并把 `resume` 清零，最终标志为
+  `paused=1, resume=0, stop=1, inside=1`，`safe_unpatch` 等 `inside==0` 超时（15 s），
+  返回 `unsafe_state: A thread may still be inside the patch; refusing to unpatch`。
+- 绕过：手动 `mem-write` 把 `resume` 写 1 放行线程，再执行 `remove` 即成功。
+- 建议：
+  - `_remove` 先写 `stop=1` 再写 `resume=1`（或两者同一次写），避免"先放行、后门控"的窗口；
+  - `safe_unpatch` 的 drain 循环里周期性重写 `resume=1`（或在超时前再放行一次），
+    保证线程不会停在暂停循环里；
+  - 在返回 `unsafe_state` 时附上当前标志值（paused/resume/stop/inside），方便诊断与自动恢复。
+
+#### C.2.3 `func-profiler` 对 `PFADDR` 公告只读一次、无完整性校验，长公告行会被截断并抛裸 `KeyError`
+
+- 现象：目标为高频函数且启用 3 个 metrics 时，注入后立即读串口，`announced` 里的地址出现半截
+  （例如某个 `dmin` 只有部分 hex 字符），随后解析直接 `addrs['n']` 抛 `KeyError: 'n'`，
+  以 `plugin_error` 返回（没有确定性 `error_code`）。把 `metrics` 减为 `cycles` 后公告行变短，
+  连续两次稳定通过。
+- 原因：公告行较长时可能尚未完整到达，或被其它日志行穿插；解析前没有检查必需键齐全。
+- 建议：
+  - 公告读取使用"等待整行/正则匹配到行尾 + 重试"，并校验 `cyc/cycmin/cycmax/n/inside/pflag/wrap/stop`
+    等必需键齐全后再继续；缺键时按可重试错误处理（例如 `timeout` / `device_error`），
+    不要泄漏 Python 异常为 `plugin_error`。
+  - 可考虑分多行打印公告或缩短字段名，降低被截断概率。
+
+#### C.2.4 `func-profiler` 自动签名不可用（与 `signature` 子命令返回内容有关）
+
+- 现象：对普通函数不传 `--signature` 时返回 `no_signature`；而 `fpbinject signature <elf> <func>`
+  返回的 `signature` 字段是**符号名**（例如函数名本身），不是 C 原型，因此自动解析无法工作。
+- 影响：几乎必须手写 `--signature`，与 `plugin describe` 中"otherwise DWARF, then cmd_*/fl_cmd_* name
+  conventions"的预期不一致。
+- 建议：修正 `signature` 子命令/后端的原型提取（DWARF 或反汇编启发式），或在文档中明确
+  "DWARF 不可用时必须显式提供 `--signature`"，并在 `no_signature` 错误信息中给出可直接复制的示例。
+
+#### C.2.5 `nuttx-debugmon-unlock` 重启后偶发 `no_prompt`
+
+- 现象：设备重启后第一次运行插件，等待 `tee>` 超时（约 15.7 s），返回
+  `no_prompt: No tee> prompt; is another client writing the serial, or is the TEE console absent?`；
+  随后手动 `serial-send "cu -l /dev/ttyTEE"` 等待约 2 s 即出现 `tee>` 提示符，手动写寄存器成功。
+  同一环境下此前也出现过一次同类失败。
+- 可能原因：重启后控制台仍在输出/初始化，`cu` 进入或提示符出现晚于插件的重试窗口；
+  重试次数（默认 6）和固定 1 s 间隔对慢启动场景偏紧。
+- 建议：增加 `prompt_retries` 默认值或改为指数退避；在发送 `cu` 前先探测控制台提示符/静默期；
+  失败信息里附上最后一次 `serial-read` 尾部片段，便于判断是"还在启动"还是"被其他客户端污染"。
+
+#### C.2.6 `nuttx-breakpoint list` 显示陈旧会话
+
+- 现象：多次测试（含失败 remove 与设备重启）后，`action=list` 仍列出历史会话文件，
+  其 `slot` 早已被卸载或设备已重启，`state` 仍显示 `paused`/`armed`。
+- 建议：`list` 时结合 `info` 校验槽位是否仍被对应目标占用（或至少标 `stale: true`），
+  或在会话文件里记录设备重启标记（`device_build_time`/boot id），重启后自动判定失效。
+
+#### C.2.7 只读 HOME 下默认会话目录直接失败，错误码为 `plugin_error`
+
+- 现象：`nuttx-breakpoint`/`mpu-guard` 默认把会话写到 `~/.fpbinject/...`，在 HOME 只读的环境下
+  直接抛 `OSError: [Errno 30] Read-only file system`，以 `plugin_error` 返回（且 `nuttx-breakpoint`
+  在 `set` 阶段已经注入补丁后才失败；本次自动清理正常，`active_slots` 归零）。
+- 建议：会话目录创建失败时回退到临时目录并给出警告，或在预检阶段就报确定性错误码；
+  文档中明确 `--session_dir` 参数。
+
+#### C.2.8 断点暂停与目标系统软件看门狗
+
+- 现象：对负责喂软件看门狗的 UI 线程函数下断点并暂停后，目标系统在约 20 s 后自行 PANIC
+  （看门狗回调位于工作队列，与被暂停线程无关，属于目标系统的保护机制）。
+- 说明：这不是插件缺陷，但会影响"暂停时长"的安全边界。
+- 建议：在 `nuttx-breakpoint` 文档/`plugin describe` 中提示：若目标线程参与喂看门狗/心跳，
+  暂停时间必须小于看门狗超时，或需先临时禁用看门狗；可考虑增加 `--max-pause` 上限提示或
+  在 `set` 时要求显式确认。
+
+#### C.2.9 其它小项
+
+- `calls=N` 的语义是"首次轮询到 `n >= N` 即停"，高频目标会明显超调（实测 50→52、30→65、5→19）；
+  `report=once` 时 `PFSTAT` 行里的 `n` 与最终 `result.calls` 也不一致（31 vs 65）。
+  建议文档写明"至少 N 次"，或在补丁内按精确命中数停止。
+- `dwt-sampler` 的 `poll_interval` 是尽力而为：受主机 `mem-read` 往返限制，实际采样周期远大于
+  设定值（0.02 s 实测约 28 ms/样本，0.1 s 实测约 120 ms/样本），且高频计数会出现
+  `wrap_suspect`；建议在结果中给出实际 `samples / duration` 并提示这是有效采样周期。
+- `nuttx-breakpoint` 与 `mpu-guard` 的只读动作（`list`/`status`/`inventory`）也要求 `--yes`，
+  因为风险按插件整体声明；对自动化调用略繁琐，可考虑按 action 细化风险。
+- `mpu-guard status` 在 `memmanage_fault=false` 时仍返回非零的 `mmfar`/`bfar`（历史值），
+  容易误读；建议注明以 fault 标志位为准，或在无故障时返回 null。
+- `auto_resume` 生效后补丁仍保持 armed，目标会周期性再次命中并暂停（这是预期行为），
+  建议文档说明"自动放行不等于关闭断点"。
+- 文档 §3.2 的目录 layout 写的是 `plugin.yaml`，实际实现为 `plugin.json`（§4.1 已写 JSON），
+  建议统一。
+- `--quiet` 与 `--yes`、具名参数的组合基本可用；`plugin run` 的步骤事件输出到 stderr、
+  最终 JSON 到 stdout 与设计一致。
+
+## 附录 D：针对附录 C 的整改（已实现）
+
+| 反馈 | 整改 |
+|---|---|
+| C.2.1 控制台护栏只查 `fl_cmd_*` | 扩展为控制台可达符号黑名单（输出/锁/内存分配族），新增 `deny_targets` 参数可追加；`allow_console_target` 仍可覆盖；命中给 `pattern` 提示 |
+| C.2.2 高频 resume→remove 竞态 | `_remove` 先写 `stop=1` 门控新命中，再经 `safe_unpatch` 的 `release_addr` 在 drain 期间周期重写 `resume=1`；`unsafe_state` 附 `paused/resume/stop/inside` 快照 |
+| C.2.3 PFADDR 截断抛 KeyError | 新增 `_read_announcement`：只接受换行结束且必需键齐全的公告行，重试到超时，返回确定性 `timeout`（不再泄漏 Python 异常） |
+| C.2.4 自动签名不可用 | `no_signature` 错误说明 DWARF 缺失原因并给可复制的 `--signature` 示例；文档明确无 DWARF 时必须显式签名 |
+| C.2.5 重启后 no_prompt | 回归还暴露另一根因：设备停在 `fl>` 交互循环时 `cu`（nsh 命令）被忽略。unlock 进 `cu` 前先发 `q` 等 `[FLEXIT]` 回到 nsh；另 `prompt_retries` 默认 6→10、进 `cu` 前静默 0.5 s、重试指数退避（0.5→3 s）、`no_prompt` 附最近串口尾部 |
+| C.2.6 list 陈旧会话 | 会话记录 `device_build_time`；`list` 结合 `info` 校验重启/槽位占用，标 `stale`（设备不可达时为 null） |
+| C.2.7 只读 HOME 会话目录 | `_ensure_dir` 在注入前预检写权限，失败回退临时目录并告警（断点/MPU 均如此） |
+| C.2.8 暂停与软件看门狗 | `auto_resume` help 与文档明确：暂停须短于被暂停线程所喂看门狗超时；自动放行≠关闭断点 |
+| C.2.9 calls 超调 | 结果 notes 注明 calls 为"至少 N"，report=once 的 PFSTAT n 可能与 result.calls 不同 |
+| C.2.9 dwt 采样周期 | 结果新增 `effective_poll_interval`（duration/samples）并注明 poll_interval 为尽力而为 |
+| C.2.9 只读 action 需 --yes | manifest 新增 `readonly_actions`，runner 对只读 action 免 `--yes`（断点 list/status；MPU inventory/list/status） |
+| C.2.9 mpu status 历史 mmfar/bfar | 无对应故障标志时 `mmfar`/`bfar` 返回 null |
+| C.2.9 layout plugin.yaml | §3.2 目录 layout 统一为 `plugin.json` |

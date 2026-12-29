@@ -20,8 +20,8 @@
     },
     "prompt_retries": {
       "type": "integer",
-      "default": 6,
-      "help": "Newline retries while waiting for the tee> prompt"
+      "default": 10,
+      "help": "Newline retries while waiting for the tee> prompt (backed off; raise for slow post-reset boot)"
     },
     "probe": {
       "type": "boolean",

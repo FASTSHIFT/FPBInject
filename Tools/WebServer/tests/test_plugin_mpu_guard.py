@@ -287,6 +287,39 @@ class TestMpuGuard(unittest.TestCase):
         env = self._run(fc, {"action": "list"})
         self.assertEqual(env["result"]["count"], 2)
 
+    def test_status_null_mmfar_when_no_fault(self):
+        fc = MpuClient()
+        sid = self._install(fc)["result"]["id"]
+        env = self._run(fc, {"action": "status", "id": sid})
+        self.assertFalse(env["result"]["memmanage_fault"])
+        self.assertIsNone(env["result"]["mmfar"])
+        self.assertIsNone(env["result"]["bfar"])
+
+    def test_readonly_inventory_skips_yes(self):
+        env = run_plugin(NAME, {"action": "inventory"}, client=MpuClient(), yes=False)
+        self.assertTrue(env["success"], env)
+
+    def test_session_dir_fallback_on_readonly(self):
+        import os as _os
+
+        real = _os.makedirs
+
+        def fake(path, *a, **k):
+            if ".fpbinject" in str(path) and "mpu-sessions" in str(path):
+                raise OSError("read-only")
+            return real(path, *a, **k)
+
+        # default session_dir (home mpu-sessions) so the fallback path is hit
+        with patch("os.makedirs", side_effect=fake):
+            env = run_plugin(
+                NAME,
+                {"action": "install", "addr": "0x20000000", "size": 32},
+                client=MpuClient(),
+                yes=True,
+            )
+        self.assertTrue(env["success"], env)
+        self.assertTrue(any(s["name"] == "session_dir_fallback" for s in env["steps"]))
+
 
 if __name__ == "__main__":
     unittest.main()

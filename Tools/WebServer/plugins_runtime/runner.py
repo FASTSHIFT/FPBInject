@@ -77,7 +77,13 @@ def run_plugin(
         info = found[name]
         manifest = info.manifest
         typed = coerce_params(manifest, params or {})
-        if manifest.get("risk", "read-only") in HIGH_RISK and not yes:
+        readonly_actions = manifest.get("readonly_actions", [])
+        is_readonly_action = typed.get("action") in readonly_actions
+        if (
+            manifest.get("risk", "read-only") in HIGH_RISK
+            and not yes
+            and not is_readonly_action
+        ):
             raise PluginError(
                 "confirmation_required",
                 f"Plugin risk is {manifest['risk']!r}; pass --yes to run",

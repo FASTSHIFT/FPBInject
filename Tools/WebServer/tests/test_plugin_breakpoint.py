@@ -258,13 +258,14 @@ class TestBreakpoint(unittest.TestCase):
         env = self.run_bp({"action": "remove", "id": sid})
         self.assertTrue(env["success"], env)
         writes = [e for e in self.fc.events if e[0] == "write"]
-        self.assertEqual(writes[0], ("write", FLAGS["resume"], 1))
+        # C.2.2 race fix: gate new hits (stop=1) FIRST, then release the paused
+        # thread; writing resume before stop let a hot target re-pause.
+        self.assertEqual(writes[0], ("write", FLAGS["stop"], 1))
         unpatch_idx = self.fc.events.index(("unpatch", 0))
         resume_idx = self.fc.events.index(("write", FLAGS["resume"], 1))
-        self.assertLess(resume_idx, unpatch_idx)
-        # The stop flag gates new hits before draining (the wrapper's own
-        # slot-on would undo a plain fl enable disable).
         stop_idx = self.fc.events.index(("write", FLAGS["stop"], 1))
+        self.assertLess(stop_idx, resume_idx)
+        self.assertLess(resume_idx, unpatch_idx)
         self.assertLess(stop_idx, unpatch_idx)
         self.assertFalse(os.path.exists(self.sess_path(sid)))
 
@@ -494,6 +495,63 @@ class TestBreakpoint(unittest.TestCase):
         self.assertFalse(env["success"])
         self.assertEqual(env["error_code"], "confirmation_required")
         self.assertEqual(self.fc.injected, [])
+
+    # -- rectification (appendix C) -----------------------------------------
+
+    def test_console_denylist_blocks_output_symbol(self):
+        syms = dict(SYMS, my_printf={"addr": 0x08007001})
+        with patch("fpbinject.core.elf_utils.get_symbols", return_value=syms):
+            env = self.run_bp({"action": "set", "target": "my_printf"})
+        self.assertFalse(env["success"])
+        self.assertEqual(env["error_code"], "bad_params")
+        self.assertEqual(env["result"].get("pattern"), "printf")
+        self.assertEqual(self.fc.injected, [])
+
+    def test_deny_targets_extension(self):
+        syms = dict(SYMS, widget_fn={"addr": 0x08008001})
+        with patch("fpbinject.core.elf_utils.get_symbols", return_value=syms):
+            env = self.run_bp(
+                {"action": "set", "target": "widget_fn", "deny_targets": "widget"}
+            )
+        self.assertEqual(env["error_code"], "bad_params")
+        self.assertEqual(env["result"].get("pattern"), "widget")
+
+    def test_allow_console_target_overrides_denylist(self):
+        syms = dict(SYMS, my_printf={"addr": 0x08007001})
+        with patch("fpbinject.core.elf_utils.get_symbols", return_value=syms):
+            env = self.run_bp(
+                {"action": "set", "target": "my_printf", "allow_console_target": True}
+            )
+        self.assertTrue(env["success"], env)
+        self.assertTrue(
+            any(s["name"] == "console_target_warning" for s in env["steps"])
+        )
+
+    def test_list_marks_stale_on_reboot(self):
+        self.fc.info_result = {
+            "info": {
+                "ok": True,
+                "exec": "enabled",
+                "active_slots": 1,
+                "total_slots": 8,
+                "slots": [{"id": 0, "occupied": True}],
+                "build_time": "A",
+            },
+            "device_build_time": "A",
+        }
+        sid = self.do_set()
+        env = self.run_bp({"action": "list"})
+        rec = next(s for s in env["result"]["sessions"] if s["id"] == sid)
+        self.assertFalse(rec["stale"])  # boot matches, slot occupied
+        self.fc.info_result["device_build_time"] = "B"  # device rebooted
+        env = self.run_bp({"action": "list"})
+        rec = next(s for s in env["result"]["sessions"] if s["id"] == sid)
+        self.assertTrue(rec["stale"])
+
+    def test_readonly_actions_skip_yes(self):
+        for action in ({"action": "list"},):
+            env = self.run_bp(action, yes=False)
+            self.assertTrue(env["success"], env)
 
 
 if __name__ == "__main__":

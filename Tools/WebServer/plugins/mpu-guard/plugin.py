@@ -87,6 +87,31 @@ def _session_dir(p):
     )
 
 
+def _ensure_dir(p, ctx):
+    """Resolve the session dir, falling back to a temp dir if not writable.
+
+    Called before injection so a read-only HOME fails/falls back before the
+    device is touched.
+    """
+    d = _session_dir(p)
+    try:
+        os.makedirs(d, exist_ok=True)
+        probe = os.path.join(d, ".wprobe")
+        with open(probe, "w") as f:
+            f.write("x")
+        os.unlink(probe)
+        return d
+    except OSError:
+        fb = tempfile.mkdtemp(prefix="fpb-mpu-sessions-")
+        ctx.step(
+            "session_dir_fallback",
+            requested=d,
+            fallback=fb,
+            warning="session dir not writable; using a temp dir (sessions are lost on exit)",
+        )
+        return fb
+
+
 def _save(d, sess):
     os.makedirs(d, exist_ok=True)
     path = os.path.join(d, sess["id"] + ".json")
@@ -216,6 +241,7 @@ def _install(ctx, p, d):
     if access not in AP:
         raise PluginError("bad_params", "access must be one of %s" % sorted(AP))
     force = bool(p.get("force"))
+    d = _ensure_dir(p, ctx)  # before injection: fail/fallback before touching device
 
     # Hazard guards (device-verified): NULL page and the vector table.
     if addr < size and not force:  # guard covers address 0
@@ -349,10 +375,12 @@ def _status(ctx, p, d):
         "rasr": hex(rasr),
         "cfsr": hex(cfsr),
         "hfsr": hex(ctx.rd32(SCB_HFSR)),
-        "mmfar": hex(ctx.rd32(SCB_MMFAR)),
-        "bfar": hex(ctx.rd32(SCB_BFAR)),
         "memmanage_fault": bool(cfsr & 0xFF),
         "busfault": bool(cfsr & 0xFF00),
+        # MMFAR/BFAR hold historical values; only meaningful when the matching
+        # fault flag is set, so return null otherwise to avoid misreading.
+        "mmfar": hex(ctx.rd32(SCB_MMFAR)) if (cfsr & 0xFF) else None,
+        "bfar": hex(ctx.rd32(SCB_BFAR)) if (cfsr & 0xFF00) else None,
     }
 
 

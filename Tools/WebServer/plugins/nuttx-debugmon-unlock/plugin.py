@@ -80,25 +80,46 @@ def run(ctx, p):
     entered = False
     before = after = None
     try:
+        # cu is an nsh command: at the fl> interactive prompt it is ignored
+        # (device-verified). Leave the fl loop first so cu reaches nsh.
+        cur0 = ctx.serial_cursor()
+        ctx.serial_send_raw("q\r")
+        try:
+            ctx.wait_marker(r"\[FLEXIT\]", 1.5, since=cur0)
+        except PluginError:
+            pass  # already at nsh (q is an unknown command there)
+        time.sleep(0.5)  # let post-reset console output settle before entering cu
         cur = ctx.serial_cursor()
         ctx.serial_send_raw("cu -l %s\r" % p["tee_dev"])
         entered = True
         seen = False
+        delay = 0.5
         for _ in range(max(1, p["prompt_retries"])):
             ctx.check_abort()
             ctx.serial_send_raw("\r")
             try:
-                _, cur = ctx.wait_marker(r"tee>", 1.5, since=cur)
+                _, cur = ctx.wait_marker(r"tee>", 2.0, since=cur)
                 seen = True
                 break
             except PluginError as e:
                 if e.code != "timeout":
                     raise
+            time.sleep(delay)  # back off so a slow-booting console can catch up
+            delay = min(delay * 1.5, 3.0)
         if not seen:
+            tail = ""
+            try:
+                tail = ctx.client.serial_read_window(tail=600, max_bytes=600).get(
+                    "data", ""
+                )
+            except Exception:
+                tail = ""
             raise PluginError(
                 "no_prompt",
-                "No tee> prompt; is another client writing the serial, "
-                "or is the TEE console absent?",
+                "No tee> prompt after %d retries; the console may still be "
+                "booting, or another client is writing the serial. Recent "
+                "serial tail: %r" % (p["prompt_retries"], tail[-300:]),
+                serial_tail=tail[-300:],
             )
         ctx.step("tee_prompt")
 

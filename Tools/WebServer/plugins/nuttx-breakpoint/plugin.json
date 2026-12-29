@@ -21,7 +21,7 @@
     "auto_resume": {
       "type": "number",
       "default": 30.0,
-      "help": "seconds before the patch auto-resumes the thread (watchdog safety)"
+      "help": "seconds before the patch auto-resumes the thread. Must be shorter than any software watchdog the paused thread feeds; auto-resume does NOT disable the breakpoint (the target re-hits)"
     },
     "timeout": {
       "type": "number",
@@ -36,7 +36,12 @@
     "allow_console_target": {
       "type": "boolean",
       "default": false,
-      "help": "allow pausing fl_cmd_* targets called by the fl console task (locks inspection)"
+      "help": "allow pausing console-reachable targets (fl_cmd_*, printf/putc, locks, malloc...); may lock the inspection channel"
+    },
+    "deny_targets": {
+      "type": "string",
+      "default": "",
+      "help": "extra comma-separated substrings to treat as console-reachable (added to the built-in denylist)"
     },
     "session_dir": {
       "type": "string",
@@ -51,6 +56,7 @@
   },
   "capabilities": ["inject", "exec", "mem-read", "mem-write", "serial-read"],
   "risk": "inject",
+  "readonly_actions": ["list", "status"],
   "platform": "nuttx",
   "idempotent": false
 }

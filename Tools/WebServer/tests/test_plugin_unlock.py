@@ -142,6 +142,33 @@ class TestUnlock(unittest.TestCase):
         self.assertEqual(env["error_code"], "confirmation_required")
         self.assertEqual(fc.sent, [])
 
+    def test_no_prompt_includes_serial_tail(self):
+        fc = _unlock_client(responses=lambda data: None, injects=[LOCKED])
+        fc.buffer = "booting...\r\n"
+        env = _run(fc, {"prompt_retries": 1})
+        self.assertEqual(env["error_code"], "no_prompt")
+        self.assertIn("serial_tail", env["result"])
+
+    def test_leaves_fl_loop_before_cu(self):
+        # Regression: at the fl> prompt cu is ignored; unlock must send q first.
+        def respond(data):
+            if data.startswith("q"):
+                fc.buffer += "[FLEXIT]\r\n"
+            elif data.startswith("cu -l"):
+                fc.buffer += "cu: connected\r\n"
+            elif data == "\r":
+                fc.buffer += "tee> "
+            elif data.startswith("mw "):
+                fc.buffer += "  0xe000ee04 = 0x00000000 -> 0x00000001\r\n"
+
+        fc = _unlock_client(responses=respond, injects=[LOCKED, OK_INJECT])
+        env = _run(fc)
+        self.assertTrue(env["success"], env)
+        self.assertIn("q\r", fc.sent)
+        qi = fc.sent.index("q\r")
+        cui = next(i for i, x in enumerate(fc.sent) if x.startswith("cu -l"))
+        self.assertLess(qi, cui)
+
 
 if __name__ == "__main__":
     unittest.main()

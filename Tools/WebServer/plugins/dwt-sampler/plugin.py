@@ -111,12 +111,18 @@ def run(ctx, p):
         "window_cycles": window_cycles,
         "duration": p["duration"],
         "poll_interval": p["poll_interval"],
+        "effective_poll_interval": (
+            round(p["duration"] / samples, 4) if samples else None
+        ),
         "samples": samples,
         "metrics": {m: {"total": total[m], "wrap_suspect": wrap[m]} for m in metrics},
         "notes": [
             "DWT event counters are 8-bit: totals accumulate mod-256 deltas and "
             "are a lower bound when wrap_suspect > 0; shorten poll_interval.",
             "window_cycles comes from the 32-bit CYCCNT and is wrap-safe.",
+            "poll_interval is best-effort: host mem-read round-trips dominate, so "
+            "the actual sampling period is effective_poll_interval (duration/samples), "
+            "usually larger than the requested poll_interval.",
         ],
     }
     ctx.step("collected", window_cycles=window_cycles, samples=samples)

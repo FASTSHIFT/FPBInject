@@ -241,6 +241,8 @@ class PluginContext:
         grace: float = 0.3,
         disable_first: bool = False,
         stop_addr: Optional[int] = None,
+        release_addr: Optional[int] = None,
+        diag_addrs: Optional[Dict[str, int]] = None,
     ) -> dict:
         """Unpatch only when no thread can be inside the patch code.
 
@@ -256,6 +258,11 @@ class PluginContext:
         enable disable is undone by the wrapper's own slot-on after ORIG --
         device-verified). Inside-counter accounting still covers stop-path
         calls, so the drain stays sound.
+
+        ``release_addr`` is re-written to 1 during the drain whenever a thread
+        is still inside, so a hot-path target that re-pauses after a resume
+        cannot wedge the drain (device-verified race). ``diag_addrs`` are
+        snapshot into the unsafe_state error for diagnosis/auto-recovery.
         """
         if stop_addr is not None:
             self.wr32(stop_addr, 1)
@@ -273,7 +280,11 @@ class PluginContext:
             drained = False
             while time.time() < end:
                 self.check_abort()
-                if self.rd32(inside_addr) == 0:
+                inside_now = self.rd32(inside_addr)
+                if inside_now != 0 and release_addr is not None:
+                    # Keep releasing any thread that re-entered the pause loop.
+                    self.wr32(release_addr, 1)
+                if inside_now == 0:
                     now = time.time()
                     if stable_since is None:
                         stable_since = now
@@ -284,10 +295,17 @@ class PluginContext:
                     stable_since = None
                 time.sleep(0.05)
             if not drained:
+                details = {"slot": slot, "inside": self.rd32(inside_addr)}
+                if diag_addrs:
+                    for name, addr in diag_addrs.items():
+                        try:
+                            details[name] = self.rd32(addr)
+                        except PluginError:
+                            details[name] = None
                 raise PluginError(
                     "unsafe_state",
                     "A thread may still be inside the patch; refusing to unpatch",
-                    slot=slot,
+                    **details,
                 )
         else:
             time.sleep(grace)

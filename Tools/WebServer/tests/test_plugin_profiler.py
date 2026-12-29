@@ -565,5 +565,49 @@ class TestProfiler(unittest.TestCase):
         self.assertEqual(m["dcache_access"]["avg"], 1800.0)
 
 
+class TestAnnouncementRobustness(unittest.TestCase):
+    """C.2.3: PFADDR must be a complete, key-complete line; no bare KeyError."""
+
+    def _plugin(self):
+        path = os.path.join(PLUGIN_DIR, "plugin.py")
+        spec = importlib.util.spec_from_file_location("prof_plugin_ann", path)
+        m = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(m)
+        return m
+
+    def _ctx(self, fc):
+        from fpbinject.plugins_runtime.context import PluginContext
+
+        return PluginContext(fc, {}, stream=open(os.devnull, "w"))
+
+    def test_complete_line_accepted(self):
+        plug = self._plugin()
+        cnts = counters.build_counters(["cycles"])
+        fc = ProfilerClient()
+        fc.buffer = pfaddr_line(["cyc"]) + "\r\n"
+        clock = FakeClock()
+        with patch("time.time", clock.time), patch("time.sleep", clock.sleep):
+            addrs, _ = plug._read_announcement(
+                self._ctx(fc), 0, 2.0, plug._required_keys(cnts)
+            )
+        self.assertIn("n", addrs)
+        self.assertIn("stop", addrs)
+
+    def test_partial_line_times_out_deterministic(self):
+        plug = self._plugin()
+        cnts = counters.build_counters(["cycles"])
+        fc = ProfilerClient()
+        fc.buffer = "PFADDR cyc=0x1 cycmin=0x2"  # truncated, no newline, missing keys
+        clock = FakeClock()
+        from fpbinject.plugins_runtime.errors import PluginError
+
+        with patch("time.time", clock.time), patch("time.sleep", clock.sleep):
+            with self.assertRaises(PluginError) as cm:
+                plug._read_announcement(
+                    self._ctx(fc), 0, 2.0, plug._required_keys(cnts)
+                )
+        self.assertEqual(cm.exception.code, "timeout")
+
+
 if __name__ == "__main__":
     unittest.main()

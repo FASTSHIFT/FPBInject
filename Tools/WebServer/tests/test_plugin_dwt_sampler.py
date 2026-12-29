@@ -141,6 +141,15 @@ class TestDwtSampler(unittest.TestCase):
         env = run_plugin(NAME, {"duration": 0.2, "poll_interval": 0.05}, client=fc)
         self.assertTrue(env["success"], env)
 
+    def test_effective_poll_interval_reported(self):
+        fc = DwtClient(step=10)
+        env = _run(fc, {"duration": 1.0, "poll_interval": 0.05})
+        self.assertTrue(env["success"], env)
+        self.assertIsNotNone(env["result"]["effective_poll_interval"])
+        self.assertTrue(
+            any("effective_poll_interval" in n for n in env["result"]["notes"])
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

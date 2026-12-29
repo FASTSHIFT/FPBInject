@@ -161,8 +161,11 @@ def _resolve_signature(ctx, p, name):
         return ("int", [("void* a0", "a0"), ("void* a1", "a1")])
     raise PluginError(
         "no_signature",
-        "Cannot determine signature for %r; pass an explicit signature "
-        "like 'int (*)(void*, int, char**)'" % name,
+        "No C prototype for %r: DWARF is unavailable and the name matches no "
+        "builtin convention. Pass an explicit prototype, e.g. "
+        "--signature 'int %s(void*, int, char**)'. The 'signature' CLI command "
+        "returns only the symbol name when DWARF is absent, so it cannot be "
+        "auto-parsed." % (name, name),
         target=name,
     )
 
@@ -278,6 +281,44 @@ def _parse_addrs(line):
     return {k: int(v, 16) for k, v in re.findall(r"(\w+)=0x([0-9a-fA-F]+)", line)}
 
 
+def _required_keys(cnts):
+    keys = ["n", "inside", "pflag", "wrap", "stop"]
+    for c in cnts:
+        keys += [c.key, c.key + "min", c.key + "max"]
+    return keys
+
+
+def _read_announcement(ctx, since, timeout, required):
+    """Wait for a COMPLETE PFADDR line carrying every required key.
+
+    A long announcement can arrive partially or be interleaved with other log
+    lines; accepting a partial line used to leak a bare KeyError. Only accept a
+    line that is newline-terminated and parses to all required keys, retrying
+    until timeout (a deterministic, retryable error instead of a crash).
+    """
+    end = time.time() + timeout
+    buf = ""
+    cur = since
+    rx = re.compile(r"PFADDR [^\r\n]*")
+    while time.time() < end:
+        ctx.check_abort()
+        r = ctx.client.serial_read(since=cur, timeout=0.5)
+        buf += r.get("raw_data", "")
+        cur = r.get("raw_next", cur)
+        for m in rx.finditer(buf):
+            if buf[m.end() : m.end() + 1] not in ("\n", "\r"):
+                continue  # line not fully arrived yet
+            addrs = _parse_addrs(m.group(0))
+            if all(k in addrs for k in required):
+                return addrs, cur
+        if len(buf) > 65536:
+            buf = buf[-32768:]
+        time.sleep(0.1)
+    raise PluginError(
+        "timeout", "PFADDR announcement not complete within %gs" % timeout
+    )
+
+
 # -- run flow ---------------------------------------------------------------
 
 
@@ -313,8 +354,9 @@ def _calibrate(ctx, p, cnts):
         # The null-ORIG wrapper replaces fl_cmd_ping's responder, so no
         # [FLOK]/[FLEND] is printed: rely on the [FLEXIT] exit marker.
         ctx.fl_oneshot("ping", expect_reply=False)
-        m, cur = ctx.wait_marker(r"PFADDR [^\r\n]*", CAL_ANNOUNCE_TIMEOUT, since=cur)
-        addrs = _parse_addrs(m.group(0))
+        addrs, cur = _read_announcement(
+            ctx, cur, CAL_ANNOUNCE_TIMEOUT, _required_keys(cnts)
+        )
         state["inside"] = addrs.get("inside")
         state["stop"] = addrs.get("stop")
         for _ in range(CALIBRATION_PINGS - 1):
@@ -442,18 +484,19 @@ def run(ctx, p):
         ctx.step("trigger", cmd=trigger)
 
     try:
-        m, cur = ctx.wait_marker(r"PFADDR [^\r\n]*", ANNOUNCE_TIMEOUT, since=cur)
+        addrs, cur = _read_announcement(
+            ctx, cur, ANNOUNCE_TIMEOUT, _required_keys(cnts)
+        )
     except PluginError as e:
         if e.code == "timeout":
             raise PluginError(
                 "timeout",
-                "Target %r was never called (no PFADDR in %gs); pass a "
-                "--trigger command or provoke a natural call"
-                % (name, ANNOUNCE_TIMEOUT),
+                "Target %r was never called or its PFADDR announcement was "
+                "incomplete within %gs; pass a --trigger command or provoke a "
+                "natural call" % (name, ANNOUNCE_TIMEOUT),
                 target=name,
             )
         raise
-    addrs = _parse_addrs(m.group(0))
     state["inside"] = addrs.get("inside")
     state["stop"] = addrs.get("stop")
     ctx.step("announced", addrs={k: hex(v) for k, v in sorted(addrs.items())})
@@ -495,6 +538,12 @@ def run(ctx, p):
         notes.append(
             "wrap_suspect > 0: a 16-bit PMU delta exceeded 0xF000 and may have "
             "wrapped more than once; consider chained (32-bit) PMU counters"
+        )
+    if p["calls"] > 0:
+        notes.append(
+            "calls is 'at least N': collection stops at the first poll seeing "
+            "n >= N, so a hot target overshoots (result.calls may exceed N); "
+            "with report=once the PFSTAT line's n can differ from result.calls"
         )
     result["notes"] = notes
     ctx.step("collected", calls=n, wrap_suspect=wrap)

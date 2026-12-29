@@ -599,5 +599,48 @@ class TestCliHelpers(unittest.TestCase):
         self.assertEqual(r["error_code"], "unknown_plugin")
 
 
+class TestReadonlyActions(unittest.TestCase):
+    """C.2.9: read-only actions of a high-risk plugin skip the --yes gate."""
+
+    def _plugin(self, root):
+        import json, os
+
+        d = os.path.join(root, "roa")
+        os.makedirs(d, exist_ok=True)
+        manifest = {
+            "name": "roa",
+            "version": 1,
+            "description": "d",
+            "params": {"action": {"type": "string", "default": "list"}},
+            "capabilities": [],
+            "risk": "inject",
+            "readonly_actions": ["list"],
+        }
+        with open(os.path.join(d, "plugin.json"), "w") as f:
+            json.dump(manifest, f)
+        with open(os.path.join(d, "plugin.py"), "w") as f:
+            f.write("def run(ctx, p):\n    return {'action': p['action']}\n")
+
+    def test_readonly_action_skips_yes(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as a:
+            self._plugin(a)
+            env = run_plugin(
+                "roa", {"action": "list"}, client=FakeClient(), extra_dirs=[a]
+            )
+            self.assertTrue(env["success"], env)
+
+    def test_write_action_still_gated(self):
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as a:
+            self._plugin(a)
+            env = run_plugin(
+                "roa", {"action": "set"}, client=FakeClient(), extra_dirs=[a]
+            )
+            self.assertEqual(env["error_code"], "confirmation_required")
+
+
 if __name__ == "__main__":
     unittest.main()
