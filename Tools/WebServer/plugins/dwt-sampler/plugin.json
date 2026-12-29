@@ -1,0 +1,31 @@
+{
+  "name": "dwt-sampler",
+  "version": 1,
+  "description": "Windowed DWT profiling-counter sampler (CPI/exception/sleep/LSU/fold) with an accurate CYCCNT cycle window",
+  "params": {
+    "duration": {
+      "type": "number",
+      "default": 5.0,
+      "help": "measurement window in seconds"
+    },
+    "metrics": {
+      "type": "string",
+      "default": "cpi,exc,sleep,lsu,fold",
+      "help": "comma list of cpi,exc,sleep,lsu,fold"
+    },
+    "poll_interval": {
+      "type": "number",
+      "default": 0.05,
+      "help": "seconds between counter drains; shorter reduces 8-bit wrap loss"
+    },
+    "trigger": {
+      "type": "string",
+      "default": "",
+      "help": "optional plain nsh command run via exec during the window (must not start with 'fl')"
+    }
+  },
+  "capabilities": ["exec", "mem-read", "mem-write"],
+  "risk": "device-write",
+  "platform": "any",
+  "idempotent": true
+}
