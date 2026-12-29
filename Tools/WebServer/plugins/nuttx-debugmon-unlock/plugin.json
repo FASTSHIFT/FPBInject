@@ -1,0 +1,41 @@
+{
+  "name": "nuttx-debugmon-unlock",
+  "version": 1,
+  "description": "Unlock DebugMonitor through the secure-world console (idempotent, self-recovering)",
+  "params": {
+    "tee_dev": {
+      "type": "string",
+      "default": "/dev/ttyTEE",
+      "help": "TEE console device node (platform specific)"
+    },
+    "reg": {
+      "type": "string",
+      "default": "0xE000EE04",
+      "help": "Debug authentication control register (Armv8-M DAUTHCTRL)"
+    },
+    "val": {
+      "type": "integer",
+      "default": 1,
+      "help": "Value to write (1 = unlock)"
+    },
+    "prompt_retries": {
+      "type": "integer",
+      "default": 6,
+      "help": "Newline retries while waiting for the tee> prompt"
+    },
+    "probe": {
+      "type": "boolean",
+      "default": true,
+      "help": "Verify with a side-effect-free probe injection (needs ELF)"
+    },
+    "elf": {
+      "type": "string",
+      "default": "",
+      "help": "ELF override for probe symbol resolution"
+    }
+  },
+  "capabilities": ["exec", "serial-raw", "inject"],
+  "risk": "raw-serial",
+  "platform": "nuttx",
+  "idempotent": true
+}

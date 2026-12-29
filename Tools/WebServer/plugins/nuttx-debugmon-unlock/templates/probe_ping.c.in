@@ -1,0 +1,11 @@
+typedef int (*orig_fn_t)(void*, void*);
+static orig_fn_t const ORIG = (orig_fn_t)(0x@ORIG@u | 1u);
+/* FPB_INJECT */
+__attribute__((section(".fpb.text"), used))
+int fl_cmd_ping(void* ctx, void* args)
+{
+    fpb_enable_patch(FPB_PATCH_COMP_ID, 0);
+    int r = ORIG(ctx, args);
+    fpb_enable_patch(FPB_PATCH_COMP_ID, 1);
+    return r;
+}
